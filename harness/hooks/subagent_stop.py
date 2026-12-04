@@ -1,0 +1,129 @@
+"""`subagent-stop`: SubagentStop hook. Usage extraction, checks and fix rounds (ARCHITECTURE §7.4).
+
+Returning {"decision": "block", "reason": ...} keeps the subagent working in the same context (verified in
+spike S5); the reason is what the subagent reads.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from .. import checks, db
+from .. import platform as plat
+from .correlate import find_run
+from .record import record
+
+
+def _store_usage(conn: sqlite3.Connection, run_id: int, payload: dict[str, Any]) -> None:
+    t = plat.subagent_transcript(payload)
+    usage = plat.transcript_usage(t) if t and t.exists() else None
+    if usage:
+        conn.execute("UPDATE runs SET input_tokens=?, output_tokens=?, cache_read_tokens=?, cache_write_tokens=? WHERE id=?",
+                     (usage["input_tokens"], usage["output_tokens"], usage["cache_read_tokens"],
+                      usage["cache_write_tokens"], run_id))
+
+
+def _finish(conn: sqlite3.Connection, run_id: int, outcome: str) -> None:
+    conn.execute("UPDATE runs SET ended_at=?, outcome=? WHERE id=?", (db.now(), outcome, run_id))
+
+
+def _set_task(conn: sqlite3.Connection, run: dict[str, Any], st: str) -> None:
+    conn.execute("UPDATE tasks SET status=?, updated_at=? WHERE plan_id=? AND task_id=?",
+                 (st, db.now(), run["plan_id"], run["task_id"]))
+
+
+def handle(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any] | None:
+    record(conn, cfg, payload)
+    with db.tx(conn):
+        run = find_run(conn, payload)
+        if run is None:
+            if payload.get("agent_id"):
+                db.add_alert(conn, "warn", "uncorrelated_subagent",
+                             f"subagent {payload.get('agent_id')} ({payload.get('agent_type')}) stopped with no matching "
+                             "dispatch; its usage is not attributed to a task")
+            return None
+        if run.get("ended_at"):
+            # a resumed subagent stops again after its run was closed: re-running checks here could move a task
+            # that was already decided (done, retried) back to awaiting_decision
+            db.add_alert(conn, "warn", "run_already_ended",
+                         f"subagent {payload.get('agent_id')} stopped again after its run for {run['task_id']} ended; "
+                         "this stop was not checked", run["task_id"])
+            return None
+        _store_usage(conn, run["id"], payload)
+        if run["role"] == "free":
+            _finish(conn, run["id"], "completed")
+            return None
+        if run["role"] == "review":
+            reviewed = run["outcome"] == "reviewed"
+            _finish(conn, run["id"], "reviewed" if reviewed else "error")
+            _set_task(conn, run, "awaiting_decision")
+            if not reviewed:
+                db.add_alert(conn, "warn", "review_missing",
+                             f"reviewer for {run['task_id']} stopped without calling submit_review", run["task_id"])
+            return None
+
+    # writer: run checks outside the transaction (they can take minutes)
+    card_row = db.one(conn, "SELECT card_json FROM tasks WHERE plan_id=? AND task_id=?", (run["plan_id"], run["task_id"]))
+    card = json.loads(card_row["card_json"]) if card_row else {}
+    c = cfg["checks"]
+    save_report(root, run, payload)
+    results: list[checks.CheckResult] = []
+    docs = checks.docs_unchanged(root, run.get("protected_snapshot"), cfg)
+    results.append(docs)
+    results.append(checks.report_valid(root, cfg, run["task_id"], run["attempt"]))
+    if docs.passed:
+        results.extend(checks.run_task_checks(root, cfg, list(card.get("checks", []))))
+    failed = [r for r in results if not r.passed]
+
+    with db.tx(conn):
+        for r in results:
+            conn.execute("INSERT INTO evals(run_id, kind, name, passed, details_json, ts) VALUES (?,?,?,?,?,?)",
+                         (run["id"], "check", r.name, int(r.passed), r.to_json(), db.now()))
+        fresh = db.one(conn, "SELECT fix_rounds FROM runs WHERE id=?", (run["id"],))
+        fix_round = fresh["fix_rounds"] if fresh else 0
+        if not failed:
+            _finish(conn, run["id"], "checks_passed")
+            _set_task(conn, run, "awaiting_decision")
+            return None
+        if not docs.passed:
+            # protected-path violation: never retried by fix rounds
+            _finish(conn, run["id"], "checks_failed")
+            _set_task(conn, run, "checks_failed")
+            db.add_alert(conn, "error", "protected_path_violation", f"{run['task_id']}: {docs.output}", run["task_id"])
+            return None
+        if fix_round < c["max_fix_rounds"]:
+            conn.execute("UPDATE runs SET fix_rounds=? WHERE id=?", (fix_round + 1, run["id"]))
+            return {"decision": "block", "reason": _feedback(failed, fix_round + 1, c)}
+        _finish(conn, run["id"], "checks_failed")
+        _set_task(conn, run, "checks_failed")
+        db.add_alert(conn, "warn", "checks_failed",
+                     f"{run['task_id']} attempt {run['attempt']}: checks still failing after {c['max_fix_rounds']} fix "
+                     f"rounds ({', '.join(r.name for r in failed)})", run["task_id"])
+        return None
+
+
+def save_report(root: Path, run: dict[str, Any], payload: dict[str, Any]) -> None:
+    """Save the writer's final reply (`last_assistant_message`) as its report (D-011, FR-CTX-1).
+
+    Claude Code rejects subagents writing report files, so the final reply is the report and the hook stores it.
+    Each stop overwrites the file, so the reply after the last fix round wins. Only writer runs are saved: a
+    reviewer shares the task/attempt path and would overwrite the report it judged.
+    """
+    msg = payload.get("last_assistant_message")
+    if not isinstance(msg, str) or not msg.strip():
+        return
+    path = checks.report_path(root, run["task_id"], run["attempt"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = f"<!-- {run['task_id']} attempt {run['attempt']} · {run['agent_type']} · {run['model']}/{run['effort']} -->\n"
+    path.write_text(header + msg.strip() + "\n", encoding="utf-8")
+
+
+def _feedback(failed: list[checks.CheckResult], round_no: int, c: dict[str, Any]) -> str:
+    parts = [f"[harness checks] {len(failed)} check(s) failed (fix round {round_no} of {c['max_fix_rounds']}). "
+             "Fix the problems below, update your report, then finish again."]
+    for r in failed:
+        parts.append(f"\n## {r.name} — {r.status}\n{checks.tail(r.output, c['feedback_lines'])}")
+    return "\n".join(parts)
