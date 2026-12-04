@@ -1,0 +1,345 @@
+"""`harness` command line (FR-CLI-1..4)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import config
+
+
+def _root(args: argparse.Namespace) -> Path:
+    return Path(args.project).resolve() if getattr(args, "project", None) else config.find_root()
+
+
+def _interactive() -> bool:
+    try:
+        return sys.stdin.isatty() and sys.stdout.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
+# ---------------------------------------------------------------- plan
+
+
+def cmd_plan_show(args: argparse.Namespace) -> int:
+    from . import db
+    from . import plan as planmod
+
+    root = _root(args)
+    conn = db.connect(root)
+    pid = args.plan_id or planmod.current_plan_id(conn)
+    if not pid:
+        print("no plan yet")
+        return 1
+    rev = planmod.get_revision(conn, pid, args.revision)
+    if rev is None:
+        print(f"unknown plan/revision {pid} {args.revision or ''}")
+        return 1
+    p = json.loads(rev["plan_json"])
+    print(f"Plan {pid} revision {rev['revision']} — {rev['status']}")
+    if rev["reject_reason"]:
+        print(f"Rejected: {rev['reject_reason']}")
+    print(f"Goal: {p['goal']}")
+    if p.get("milestone"):
+        print(f"Milestone: {p['milestone']}")
+    print(f"Source docs: {', '.join(p['source_docs'])}\n")
+    for t in p["tasks"]:
+        print(f"{t['id']}  {t['title']}  [{t['agent']}, review={t.get('review', 'auto')}]"
+              + (f"  depends on {', '.join(t['depends_on'])}" if t["depends_on"] else ""))
+        for c in t["acceptance_criteria"]:
+            print(f"    - {c}")
+        if t["checks"]:
+            print(f"    checks: {'; '.join(t['checks'])}")
+        if t["files"]:
+            print(f"    files: {', '.join(t['files'])}")
+    appr = planmod.approved_revision(conn, pid)
+    base = None
+    if appr and appr["revision"] != rev["revision"]:
+        base = json.loads(appr["plan_json"])
+        print(f"\nDiff against approved revision {appr['revision']}:")
+    elif not appr:
+        print("\nDiff:")
+    if base is not None or not appr:
+        for line in planmod.diff(base, p):
+            print(f"  {line}")
+    if rev["status"] == planmod.PROPOSED:
+        print(f"\nTo approve: harness plan approve {pid}\nTo reject:  harness plan reject {pid} --reason \"...\"")
+    return 0
+
+
+def _confirm(plan_id: str, verb: str) -> bool:
+    if not _interactive():
+        print(f"refused: `harness plan {verb}` needs an interactive terminal (the owner types the confirmation). "
+              "Agents cannot approve or reject plans.", file=sys.stderr)
+        return False
+    typed = input(f"Type the plan id ({plan_id}) to {verb}: ").strip()
+    if typed != plan_id:
+        print("confirmation did not match; nothing changed", file=sys.stderr)
+        return False
+    return True
+
+
+def cmd_plan_approve(args: argparse.Namespace) -> int:
+    from . import db
+    from . import plan as planmod
+
+    if not _confirm(args.plan_id, "approve"):
+        return 2
+    root = _root(args)
+    conn = db.connect(root)
+    try:
+        out = planmod.approve(conn, root, args.plan_id)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(f"approved {out['plan_id']} revision {out['revision']}")
+    return 0
+
+
+def cmd_plan_reject(args: argparse.Namespace) -> int:
+    from . import db
+    from . import plan as planmod
+
+    if not _confirm(args.plan_id, "reject"):
+        return 2
+    root = _root(args)
+    conn = db.connect(root)
+    try:
+        out = planmod.reject(conn, root, args.plan_id, args.reason)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print(f"rejected {out['plan_id']} revision {out['revision']}: {out['reason']}")
+    return 0
+
+
+# ---------------------------------------------------------------- status / route
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    from . import db, status
+
+    root = _root(args)
+    cfg = config.load(root)
+    conn = db.connect(root)
+    s = status.get_status(conn, cfg, verbose=False)
+    if args.json:
+        print(json.dumps(s, indent=2, default=str))
+        return 0
+    if not s.get("plan"):
+        print(s.get("message"))
+    else:
+        p = s["plan"]
+        total = sum(s["counts"].values())
+        print(f"Plan {p['plan_id']} r{p['revision']} ({p['status']}) — {p['goal']}")
+        print(f"Progress: {s['counts'].get('done', 0)}/{total} done · " +
+              ", ".join(f"{k} {v}" for k, v in sorted(s["counts"].items())))
+        for t in s["tasks"]:
+            d = t["last_decision"] or {}
+            print(f"  {t['id']} {t['status']:<17} a{t['attempt']} {t['agent']:<11} "
+                  f"{d.get('model', '-')}/{d.get('effort', '-')} ({d.get('source', '-')})  {t['title']}")
+    b = s["budget"]
+    print(f"Budget: 5h {b['five_hour_pct']}% · weekly {b['weekly_pct']}% · plan share {b['plan_weekly_share']} · "
+          f"tokens {b['used_tokens']:,}/{b['cap']:,}" + (" · stale usage data" if b["stale"] else ""))
+    if b["stop"]:
+        print(f"STOP: {b['stop']}")
+    for a in s.get("alerts", [])[:5]:
+        print(f"Alert [{a['level']}] {a['kind']}: {a['message']}")
+    return 0
+
+
+def cmd_route(args: argparse.Namespace) -> int:
+    from . import service
+    from .router import policy
+
+    if not args.dry_run:
+        print("only --dry-run is supported from the CLI; the orchestrator routes with the route_task MCP tool",
+              file=sys.stderr)
+        return 2
+    root = _root(args)
+    cfg = config.load(root)
+    data = json.loads(Path(args.card).read_text(encoding="utf-8"))
+    cards = data if isinstance(data, list) else [data]
+    for card in cards:
+        ov = None
+        if args.override:
+            m, e, reason = args.override.split(":", 2)
+            ov = policy.Override(m, e, reason)
+        d, source, answers, latency, usage, jev_err = service.compute_work_decision(
+            cfg, card, args.attempt, None, ov)
+        print(json.dumps({"task": card.get("id") or card.get("title"), "source": source, "jev_latency_ms": latency,
+                          "jev": answers, "decision": d.as_dict(), "jev_usage": usage}, indent=2, default=str))
+    return 0
+
+
+# ---------------------------------------------------------------- init
+
+
+INIT_FILES = {
+    ".claude/settings.json": "settings.json",
+    ".mcp.json": "mcp.json",
+    "harness.toml": "harness.toml",
+    ".claude/agents/orchestrator.md": "agents/orchestrator.md",
+    ".claude/agents/planner.md": "agents/planner.md",
+    ".claude/agents/implementer.md": "agents/implementer.md",
+    ".claude/agents/tester.md": "agents/tester.md",
+    ".claude/agents/reviewer.md": "agents/reviewer.md",
+}
+
+
+def init_project(target: Path) -> list[str]:
+    """Install templates; never overwrite: an existing different file gets `<name>.harness-suggested` beside it."""
+    from . import db
+
+    msgs = []
+    for dest, tpl in INIT_FILES.items():
+        text = config.template_text(tpl)
+        p = target / dest
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if not p.exists():
+            p.write_text(text, encoding="utf-8")
+            msgs.append(f"created {dest}")
+        elif p.read_text(encoding="utf-8") == text:
+            msgs.append(f"unchanged {dest}")
+        else:
+            s = p.with_name(p.name + ".harness-suggested")
+            s.write_text(text, encoding="utf-8")
+            msgs.append(f"kept {dest}; wrote {dest}.harness-suggested to compare")
+    gi = target / ".gitignore"
+    lines = gi.read_text(encoding="utf-8").splitlines() if gi.exists() else []
+    if not any(ln.strip() in (".harness/", ".harness", "/.harness/") for ln in lines):
+        with gi.open("a", encoding="utf-8") as fh:
+            if lines and lines[-1].strip():
+                fh.write("\n")
+            fh.write(".harness/\n")
+        msgs.append("added .harness/ to .gitignore")
+    (target / "reports").mkdir(exist_ok=True)
+    db.connect(target).close()
+    msgs.append("initialised .harness/harness.db")
+    return msgs
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    target = Path(args.path).resolve()
+    if not target.is_dir():
+        print(f"not a directory: {target}", file=sys.stderr)
+        return 1
+    for m in init_project(target):
+        print(m)
+    print("\nNext: harness doctor   (then start the orchestrator with: claude --agent orchestrator)")
+    return 0
+
+
+# ---------------------------------------------------------------- misc
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    from . import doctor
+
+    rep = doctor.run(_root(args), offline=args.offline)
+    print(rep.render())
+    return 1 if rep.failed else 0
+
+
+def cmd_hook(args: argparse.Namespace) -> int:
+    from .hooks import run
+
+    return run(args.name)
+
+
+def cmd_statusline(args: argparse.Namespace) -> int:
+    from .statusline import main
+
+    return main()
+
+
+def cmd_mcp(args: argparse.Namespace) -> int:
+    from .mcp_server import main
+
+    return main(args.project)
+
+
+def cmd_dashboard(args: argparse.Namespace) -> int:
+    from .dashboard.app import serve
+
+    root = _root(args)
+    cfg = config.load(root)
+    serve(root, cfg, port=args.port)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="harness", description="Claude Code Harness")
+    p.add_argument("--project", help="project root (default: nearest directory with harness.toml)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    d = sub.add_parser("doctor", help="check prerequisites")
+    d.add_argument("--offline", action="store_true", help="skip the live Jev call")
+    d.set_defaults(fn=cmd_doctor)
+
+    h = sub.add_parser("hook", help="hook entrypoint (used by .claude/settings.json)")
+    h.add_argument("name", choices=["guard-agent", "record", "subagent-start", "subagent-stop", "session-start"])
+    h.set_defaults(fn=cmd_hook)
+
+    sub.add_parser("statusline", help="status line command").set_defaults(fn=cmd_statusline)
+    sub.add_parser("mcp", help="run the MCP server on stdio").set_defaults(fn=cmd_mcp)
+
+    db_ = sub.add_parser("dashboard", help="serve the local dashboard")
+    db_.add_argument("--port", type=int)
+    db_.set_defaults(fn=cmd_dashboard)
+
+    s = sub.add_parser("status", help="plan progress")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_status)
+
+    pl = sub.add_parser("plan", help="show, approve or reject plans (owner only)")
+    psub = pl.add_subparsers(dest="plan_cmd", required=True)
+    ps = psub.add_parser("show")
+    ps.add_argument("plan_id", nargs="?")
+    ps.add_argument("--revision", type=int)
+    ps.set_defaults(fn=cmd_plan_show)
+    pa = psub.add_parser("approve")
+    pa.add_argument("plan_id")
+    pa.set_defaults(fn=cmd_plan_approve)
+    pr = psub.add_parser("reject")
+    pr.add_argument("plan_id")
+    pr.add_argument("--reason", required=True)
+    pr.set_defaults(fn=cmd_plan_reject)
+
+    r = sub.add_parser("route", help="show the routing decision for a task card")
+    r.add_argument("--dry-run", action="store_true")
+    r.add_argument("card", help="JSON file with one task card or a list of cards")
+    r.add_argument("--attempt", type=int, default=1)
+    r.add_argument("--override", help="model:effort:reason")
+    r.set_defaults(fn=cmd_route)
+
+    i = sub.add_parser("init", help="install harness files into a repo")
+    i.add_argument("path", nargs="?", default=".")
+    i.set_defaults(fn=cmd_init)
+    return p
+
+
+def _utf8_stdio() -> None:
+    """Windows consoles default to a legacy code page; the status line and reports use · and →."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
+        except (AttributeError, ValueError):
+            pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    _utf8_stdio()
+    args = build_parser().parse_args(argv)
+    try:
+        return int(args.fn(args) or 0)
+    except config.ConfigError as e:
+        print(f"harness.toml error: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

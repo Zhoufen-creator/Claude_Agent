@@ -1,0 +1,227 @@
+"""`harness doctor`: verify prerequisites (INTEGRATION §1.6)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from . import config, db
+from . import platform as plat
+
+KNOWN_FRONTMATTER = {"name", "description", "tools", "disallowedTools", "model", "effort", "maxTurns", "skills",
+                     "permissionMode", "color", "mcpServers", "hooks", "memory", "background", "isolation"}
+MIN_CLAUDE = (2, 1, 292)
+WORKERS = ("implementer", "tester", "reviewer")
+AGENTS = ("orchestrator", "planner", "implementer", "tester", "reviewer")
+
+
+class Report:
+    def __init__(self) -> None:
+        self.items: list[tuple[str, str, str]] = []
+
+    def add(self, level: str, name: str, msg: str) -> None:
+        self.items.append((level, name, msg))
+
+    @property
+    def failed(self) -> bool:
+        return any(lv == "FAIL" for lv, _, _ in self.items)
+
+    def render(self) -> str:
+        return "\n".join(f"[{lv:4}] {name}: {msg}" for lv, name, msg in self.items)
+
+
+def parse_frontmatter(text: str) -> dict[str, str] | None:
+    m = re.match(r"^---\r?\n(.*?)\r?\n---\r?\n", text, re.S)
+    if not m:
+        return None
+    out = {}
+    for line in m.group(1).splitlines():
+        if not line.strip() or line.startswith((" ", "\t", "-", "#")):
+            continue
+        if ":" in line:
+            k, v = line.split(":", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def _hook_cmds(settings: dict[str, Any], event: str) -> list[dict[str, Any]]:
+    out = []
+    for group in settings.get("hooks", {}).get(event, []) or []:
+        for h in group.get("hooks", []) or []:
+            out.append({**h, "matcher": group.get("matcher", "")})
+    return out
+
+
+def _has_hook(settings: dict[str, Any], event: str, name: str, matcher: str | None = None) -> dict[str, Any] | None:
+    for h in _hook_cmds(settings, event):
+        args = h.get("args") or []
+        cmd = " ".join([str(h.get("command", "")), *map(str, args)])
+        if f"hook {name}" in cmd and (matcher is None or h["matcher"] == matcher):
+            return h
+    return None
+
+
+def run(root: Path, offline: bool = False) -> Report:
+    r = Report()
+    # 1. Claude Code version
+    try:
+        exe = plat.which("claude")
+        out = subprocess.run([exe or "claude", "--version"], capture_output=True, text=True, timeout=20).stdout
+        m = re.search(r"(\d+)\.(\d+)\.(\d+)", out)
+        v = tuple(int(x) for x in m.groups()) if m else None
+        if v and v >= MIN_CLAUDE:
+            r.add("OK", "claude", f"Claude Code {'.'.join(map(str, v))}")
+        else:
+            r.add("FAIL", "claude", f"need Claude Code >= {'.'.join(map(str, MIN_CLAUDE))}, found {out.strip() or 'none'}")
+    except (OSError, subprocess.SubprocessError) as e:
+        r.add("FAIL", "claude", f"claude not runnable: {e}")
+
+    # 2. environment overrides
+    for var in ("CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "CLAUDE_CODE_SUBAGENT_MODEL"):
+        if os.environ.get(var):
+            r.add("FAIL", "env", f"{var} is set; unset it (it overrides per-task routing)")
+    if not any(lv == "FAIL" and n == "env" for lv, n, _ in r.items):
+        r.add("OK", "env", "no routing overrides in the environment")
+
+    # 6. config (needed by later checks)
+    try:
+        cfg = config.load(root)
+        r.add("OK", "harness.toml", "parses and validates" if (root / "harness.toml").exists()
+              else "not found; using built-in defaults (run harness init)")
+        if not (root / "harness.toml").exists():
+            r.items[-1] = ("WARN", "harness.toml", r.items[-1][2])
+    except config.ConfigError as e:
+        r.add("FAIL", "harness.toml", str(e))
+        cfg = config.defaults()
+
+    # 3 + 10 + 11. settings
+    sp = root / ".claude" / "settings.json"
+    settings: dict[str, Any] = {}
+    if not sp.exists():
+        r.add("FAIL", "settings", ".claude/settings.json missing (run harness init)")
+    else:
+        try:
+            settings = json.loads(sp.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as e:
+            r.add("FAIL", "settings", f".claude/settings.json is not valid JSON: {e}")
+    if settings:
+        missing = []
+        g = _has_hook(settings, "PreToolUse", "guard-agent", "Agent")
+        if not g:
+            missing.append("PreToolUse(Agent) guard-agent")
+        elif g.get("onFailure") != "block":
+            missing.append("guard-agent onFailure=block")
+        for ev, name in (("SessionStart", "session-start"), ("SubagentStart", "subagent-start"),
+                         ("SubagentStop", "subagent-stop"), ("PostToolUse", "record"), ("PreToolUse", "record")):
+            if not _has_hook(settings, ev, name):
+                missing.append(f"{ev} {name}")
+        deny = set(settings.get("permissions", {}).get("deny", []))
+        for rule in ("Edit(/README.md)", "Edit(/docs/**)", "Edit(/harness.toml)", "Edit(/.mcp.json)", "Edit(/.claude/**)",
+                     "Bash(harness plan approve *)", "PowerShell(harness plan approve *)"):
+            if rule not in deny:
+                missing.append(f"deny {rule}")
+        r.add("FAIL" if missing else "OK", "settings", "missing: " + ", ".join(missing) if missing else "hooks and deny rules present")
+        env = settings.get("env", {})
+        if env.get("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH") != "1":
+            r.add("FAIL", "spawn depth", "settings env CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH must be \"1\"")
+        pins_bad = [t for t in ("opus", "sonnet", "haiku")
+                    if env.get(f"ANTHROPIC_DEFAULT_{t.upper()}_MODEL") != cfg["models"][t]]
+        if pins_bad:
+            r.add("FAIL", "model pins", "ANTHROPIC_DEFAULT_*_MODEL missing or differs from [models] for: " + ", ".join(pins_bad))
+        elif "Agent(model:fable)" not in deny:
+            r.add("FAIL", "model pins", "deny rule Agent(model:fable) missing")
+        else:
+            r.add("OK", "model pins", ", ".join(cfg["models"][t] for t in ("opus", "sonnet", "haiku")) + "; fable denied")
+        sl = settings.get("statusLine", {})
+        if "harness statusline" not in str(sl.get("command", "")):
+            r.add("FAIL", "status line", "statusLine.command must be `harness statusline`")
+
+    # 4. agents
+    ad = root / ".claude" / "agents"
+    probs = []
+    for name in AGENTS:
+        p = ad / f"{name}.md"
+        if not p.exists():
+            probs.append(f"{name}.md missing")
+            continue
+        fm = parse_frontmatter(p.read_text(encoding="utf-8"))
+        if fm is None:
+            probs.append(f"{name}.md has no frontmatter")
+            continue
+        unknown = set(fm) - KNOWN_FRONTMATTER
+        if unknown:
+            probs.append(f"{name}.md unknown keys {sorted(unknown)}")
+        if name in WORKERS and re.search(r"\bAgent\b", fm.get("tools", "")):
+            probs.append(f"{name}.md lists Agent in tools (workers must not dispatch)")
+        if name in WORKERS and fm.get("model"):
+            probs.append(f"{name}.md sets model (routing passes it per invocation)")
+    r.add("FAIL" if probs else "OK", "agents", "; ".join(probs) if probs else "5 agent definitions valid")
+
+    # 5. MCP
+    mp = root / ".mcp.json"
+    try:
+        mcp = json.loads(mp.read_text(encoding="utf-8")) if mp.exists() else {}
+        h = mcp.get("mcpServers", {}).get("harness")
+        r.add("OK" if h else "FAIL", "mcp", "harness server registered" if h else ".mcp.json does not register `harness`")
+    except json.JSONDecodeError as e:
+        r.add("FAIL", "mcp", f".mcp.json invalid: {e}")
+
+    # 7. state dir + DB
+    try:
+        conn = db.connect(root)
+        mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+        ignored = subprocess.run(["git", "check-ignore", "-q", ".harness/harness.db"], cwd=root,
+                                 capture_output=True).returncode == 0
+        msg = f"database ok (journal_mode={mode})"
+        level = "OK" if mode.lower() == "wal" else "FAIL"
+        if not ignored:
+            level, msg = ("WARN" if level == "OK" else level), msg + "; .harness/ is not gitignored"
+        r.add(level, "state", msg)
+        # 9. last event
+        last_ev = db.one(conn, "SELECT ts FROM events ORDER BY id DESC LIMIT 1")
+        r.add("OK" if last_ev else "WARN", "recorder",
+              f"last event {last_ev['ts']}" if last_ev else "no events recorded yet")
+        snap = db.one(conn, "SELECT ts FROM usage_snapshots ORDER BY id DESC LIMIT 1")
+        if snap:
+            age = db.age_s(snap["ts"]) or 0
+            r.add("OK" if age <= cfg["budget"]["stale_after_s"] else "WARN", "usage",
+                  f"latest usage snapshot {age:.0f}s old")
+        else:
+            r.add("WARN", "usage", "no usage snapshot yet (status line has not reported rate_limits)")
+        conn.close()
+    except Exception as e:  # noqa: BLE001
+        r.add("FAIL", "state", f"database: {e}")
+
+    # 8. Jev
+    if not cfg["jev"]["enabled"]:
+        r.add("OK", "jev", "disabled: fallback-only routing")
+    elif not os.environ.get(cfg["jev"]["api_key_env"]):
+        r.add("FAIL", "jev", f"[jev].enabled = true but {cfg['jev']['api_key_env']} is not set")
+    elif offline:
+        r.add("WARN", "jev", "key present; live call skipped (--offline)")
+    else:
+        from .router.jev_client import JevClient, JevError, build_state
+
+        card = {"title": "Rename a constant", "agent": "implementer",
+                "description": "Rename MAX_ITEMS to MAX_ENTRIES in app/config.py and its two usages.",
+                "acceptance_criteria": ["No reference to MAX_ITEMS remains", "pytest passes"],
+                "files": ["app/config.py"], "depends_on": []}
+        try:
+            res = JevClient(cfg).ask(build_state(card, 1, None, cfg["jev"]["max_state_chars"]))
+            r.add("OK", "jev", f"answered in {res.latency_ms} ms (complexity {res.signals.complexity:.2f})")
+        except JevError as e:
+            r.add("FAIL", "jev", f"{e.kind}: {e}")
+
+    # 12. platform
+    git = plat.which("git")
+    r.add("OK" if git else "FAIL", "git", git or "git not found (install Git for Windows)")
+    hx = plat.which("harness")
+    r.add("OK" if hx else "FAIL", "harness on PATH", hx or "harness not on PATH (run: uv tool install .)")
+    py = sys.version_info
+    r.add("OK" if py >= (3, 11) else "FAIL", "python", f"{py.major}.{py.minor}.{py.micro}")
+    return r

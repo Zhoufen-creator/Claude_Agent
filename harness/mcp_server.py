@@ -1,0 +1,75 @@
+"""Harness MCP server over stdio (INTEGRATION §3). Tools appear in Claude Code as mcp__harness__<tool>.
+
+The project root is the server's working directory (spike S5: Claude Code starts project MCP servers in the
+project directory), overridable with `harness mcp --project <path>`. Plan approval is deliberately not a tool.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from . import config, db, service
+
+
+def build_server(root: Path) -> Any:
+    from mcp.server.mcpserver import MCPServer
+
+    server = MCPServer(
+        "harness",
+        instructions=("Claude Code Harness: plan state, routing and evaluation live here. Use get_status to read state, "
+                      "route_task before every Agent dispatch, decide_task after results. Plans need owner approval "
+                      "(harness plan approve), which no tool can do."),
+    )
+
+    def _run(fn: Any, *args: Any, **kwargs: Any) -> str:
+        cfg = config.load(root)
+        conn = db.connect(root)
+        try:
+            return json.dumps(fn(conn, *args, cfg=cfg, **kwargs), default=str)
+        finally:
+            conn.close()
+
+    @server.tool()
+    def submit_plan(plan: dict[str, Any], new_plan: bool = False) -> str:
+        """Submit a plan (object matching schemas/plan.schema.json). Returns plan_id/revision with status
+        'proposed', or error invalid_plan with one detail (path, problem, fix) per problem. A submission while the
+        current plan still has open tasks becomes a new revision of it; new_plan=true starts a separate plan and is
+        refused (error plan_open) while the current plan still has open tasks."""
+        return _run(lambda conn, cfg: service.submit_plan(conn, root, cfg, plan, new_plan=new_plan))
+
+    @server.tool()
+    def get_status(verbose: bool = False) -> str:
+        """Current plan, approval state, task statuses, ready/running tasks, budget and alerts.
+        verbose=true adds task cards and routing signals."""
+        return _run(lambda conn, cfg: service.get_status(conn, cfg, verbose))
+
+    @server.tool()
+    def route_task(task_id: str, role: str, override: dict[str, Any] | None = None) -> str:
+        """Decide model and effort for the next dispatch of a task. role: 'work' or 'review'. Optional override
+        {model, effort, reason} may only raise tier/effort and needs a concrete reason. Dispatch with the Agent tool
+        using exactly the returned subagent_type, model, effort and prompt_header."""
+        return _run(lambda conn, cfg: service.route_task(conn, root, cfg, task_id, role, override))
+
+    @server.tool()
+    def decide_task(task_id: str, action: str, reason: str, notes: str | None = None) -> str:
+        """Record the orchestrator's decision for a task: accept | retry | refine | abandon, with a reason.
+        notes: guidance for the next attempt (retry only). accept requires passing checks and, when required,
+        a passing review."""
+        return _run(lambda conn, cfg: service.decide_task(conn, root, cfg, task_id, action, reason, notes))
+
+    @server.tool()
+    def submit_review(task_id: str, attempt: int, verdict: str, criteria: list[dict[str, Any]],
+                      notes: str | None = None) -> str:
+        """Reviewer verdict for one task attempt: verdict 'pass' | 'fail'; criteria has one entry per acceptance
+        criterion: {index, met, evidence} with evidence such as file:line, test name or command output."""
+        return _run(lambda conn, cfg: service.submit_review(conn, cfg, task_id, attempt, verdict, criteria, notes))
+
+    return server
+
+
+def main(project: str | None = None) -> int:
+    root = Path(project).resolve() if project else config.find_root()
+    build_server(root).run("stdio")
+    return 0
