@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "harness": {
+      "type": "stdio",
+      "command": "harness",
+      "args": ["mcp"],
+      "env": { "TYPESAFE_API_KEY": "${TYPESAFE_API_KEY:-}" }
+    }
+  }
+}

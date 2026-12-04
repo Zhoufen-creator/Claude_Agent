@@ -1,0 +1,108 @@
+# harness.toml — Claude Code Harness configuration (ARCHITECTURE §11).
+# Protected file: agents must not edit it. Every threshold the harness uses lives here (NFR-7).
+
+[docs]
+paths = ["README.md", "docs/"]
+
+[protect]
+paths = ["README.md", "docs/**", "harness.toml", ".mcp.json", ".claude/**",
+         ".harness/harness.db*", ".harness/plan.json"]
+# Files under protected patterns that legitimately change while the harness runs; excluded from
+# the docs_unchanged snapshot (Claude Code writes settings.local.json when you approve permissions).
+snapshot_exclude = [".harness/harness.db*", ".harness/plan.json", ".claude/settings.local.json"]
+
+[jev]
+enabled = false                       # false = fallback-only routing (no key needed). Set true once D-103 is decided.
+endpoint = "https://api.typesafe.ai/v1/systemone"   # provider switch = endpoint + model (D-117)
+model = "jev-latest"
+api_key_env = "TYPESAFE_API_KEY"
+timeout_s = 5
+retry_delay_s = 1
+max_state_chars = 12000
+question_set = "q1"
+
+[models]                              # pins written into settings env (INTEGRATION §1.3)
+opus = "claude-opus-5-5"
+sonnet = "claude-sonnet-5-5"
+haiku = "claude-haiku-5-5"
+
+[routing]
+allowed_tiers = ["haiku", "sonnet", "opus"]   # fable never allowed (D-109)
+max_effort = "high"                   # Pro: xhigh/max burn the 5-hour window fast (D-113)
+haiku_below = 0.6
+opus_at_or_above = 2.4
+haiku_low_effort_below = 0.3
+sonnet_high_effort_at_or_above = 1.5
+well_specified_refine_below = 0.3
+well_specified_bump_below = 0.7
+confidence_escalate_below = 0.5
+confidence_bump_below = 0.7
+risk_review_at_or_above = 0.75
+risk_high_at_or_above = 1.5
+complexity_review_at_or_above = 2.0
+max_attempts = 3
+override_min_reason_chars = 10
+review_min_tier = "sonnet"
+review_effort = "medium"
+
+[routing.supported_effort]            # all 5.5 models support every level
+haiku = ["low", "medium", "high", "xhigh", "max"]
+sonnet = ["low", "medium", "high", "xhigh", "max"]
+opus = ["low", "medium", "high", "xhigh", "max"]
+
+[routing.fallback]
+implementer = { model = "sonnet", effort = "medium" }
+tester = { model = "sonnet", effort = "low" }
+
+[agents]
+writers = ["implementer", "tester"]
+reviewer = "reviewer"
+
+[agents.free]
+planner = { model = "opus", effort = "high" }   # D-114
+Explore = { model = "haiku", effort = "low" }
+
+[plan]
+require_owner_approval = true         # D-115; approval only via `harness plan approve`
+
+[limits]
+max_parallel_writers = 1
+max_parallel_readers = 2              # Pro: avoid bursts that drain the 5-hour window
+worker_max_turns = 60
+run_stale_after_s = 7200              # an unfinished run older than this no longer holds a concurrency slot
+
+[budget]                              # Pro subscription defaults (D-113); percentages of plan windows
+mode = "subscription"                 # subscription | tokens
+five_hour_warn = 70
+five_hour_stop = 85                   # leaves room for the orchestrator to wrap up
+weekly_warn = 60
+weekly_stop = 80                      # keeps ~20% of the week for normal Claude chat use
+plan_weekly_share = 30                # one plan may use at most 30 points of the weekly window
+stale_after_s = 900
+plan_tokens_fallback = 3_000_000      # used only when usage data is missing/stale, or mode = "tokens"
+
+[pricing]                             # USD per 1M tokens, API list prices Dec 2026; owner-maintained
+haiku = { input = 0.10, output = 0.50, cache_read = 0.01 }
+sonnet = { input = 2.00, output = 10.00, cache_read = 0.10 }
+opus = { input = 4.00, output = 20.00, cache_read = 0.20 }
+
+[checks]
+allowlist = ["pytest", "uv run pytest", "python -m pytest", "ruff check", "ruff format --check", "mypy"]
+timeout_s = 300
+total_timeout_s = 840                 # must stay below the subagent-stop hook timeout (900 s)
+max_fix_rounds = 2
+feedback_lines = 60
+
+[reports]
+max_words = 300                       # D-011; final reply = report
+
+[dashboard]
+host = "127.0.0.1"
+port = 8765
+poll_ms = 2000
+activity_limit = 200
+
+[recording]
+max_payload_chars = 4000
+db_retries = 3
+db_retry_delay_s = 0.2

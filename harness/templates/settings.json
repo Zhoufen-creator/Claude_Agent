@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "env": {
+    "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "1",
+    "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "4",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-5",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5-5",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5"
+  },
+  "permissions": {
+    "deny": [
+      "Agent(model:fable)",
+      "Bash(harness plan approve *)",
+      "Bash(harness plan reject *)",
+      "PowerShell(harness plan approve *)",
+      "PowerShell(harness plan reject *)",
+      "Edit(/README.md)",
+      "Edit(/docs/**)",
+      "Edit(/harness.toml)",
+      "Edit(/.mcp.json)",
+      "Edit(/.claude/**)",
+      "Edit(/.harness/harness.db*)",
+      "Edit(/.harness/plan.json)"
+    ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "harness statusline"
+  },
+  "hooks": {
+    "SessionStart": [
+      {"matcher": "", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "session-start"], "timeout": 10}]}
+    ],
+    "PreToolUse": [
+      {"matcher": "Agent", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "guard-agent"], "timeout": 10, "onFailure": "block"}]},
+      {"matcher": "", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "record"], "async": true}]}
+    ],
+    "PostToolUse": [
+      {"matcher": "", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "record"], "async": true}]}
+    ],
+    "PostToolUseFailure": [
+      {"matcher": "", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "record"], "async": true}]}
+    ],
+    "SubagentStart": [
+      {"matcher": "", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "subagent-start"], "timeout": 10}]}
+    ],
+    "SubagentStop": [
+      {"matcher": "", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "subagent-stop"], "timeout": 900}]}
+    ],
+    "Stop": [
+      {"matcher": "", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "record"], "async": true}]}
+    ],
+    "SessionEnd": [
+      {"matcher": "", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "record"], "async": true}]}
+    ]
+  }
+}
