@@ -1,0 +1,15 @@
+{
+  "session_id": "1c1502f3-0eec-48ac-b177-fb85642b1302",
+  "transcript_path": "C:\\Users\\owner\\.claude\\projects\\C--proj\\1c1502f3-0eec-48ac-b177-fb85642b1302.jsonl",
+  "cwd": "C:\\proj",
+  "prompt_id": "806766fd-62cc-40a8-a574-b6f228c84881",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "The implementer subagent (haiku, low effort) reports that the repo root contains `.claude/`, `.git/`, `a.txt`, and `mcp.json`. Its report also ended with a stray token, `FIXROUND-OK`, that I didn't ask for.\n\nThe `mcp__spike__ping` tool returned `pong`.",
+  "background_tasks": [],
+  "session_crons": []
+}

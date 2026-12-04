@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+import copy
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from harness import cli, config, db
+from harness import plan as planmod
+
+FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
+
+
+def load_payload(name: str) -> dict[str, Any]:
+    return json.loads((FIXTURES / "hook-payloads" / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def card(tid: str, deps: list[str] | None = None, **kw: Any) -> dict[str, Any]:
+    c = {
+        "id": tid,
+        "title": f"Task {tid} title",
+        "agent": "implementer",
+        "description": "Implement the thing described for this task in detail.",
+        "acceptance_criteria": ["first criterion holds", "second criterion holds"],
+        "checks": [],
+        "files": [f"src/{tid.lower()}.py"],
+        "depends_on": deps or [],
+    }
+    c.update(kw)
+    return c
+
+
+def make_plan(*cards: dict[str, Any], goal: str = "Build the sample project milestone") -> dict[str, Any]:
+    return {"goal": goal, "source_docs": ["README.md", "docs/"], "tasks": list(cards)}
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.delenv("HARNESS_PROJECT", raising=False)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "SPEC.md").write_text("# Spec\n", encoding="utf-8")
+    (tmp_path / "README.md").write_text("# Project\n", encoding="utf-8")
+    cli.init_project(tmp_path)
+    return tmp_path
+
+
+@pytest.fixture
+def cfg(project: Path) -> dict[str, Any]:
+    return config.load(project)
+
+
+@pytest.fixture
+def conn(project: Path):  # type: ignore[no-untyped-def]
+    c = db.connect(project)
+    yield c
+    c.close()
+
+
+def submit_and_approve(conn, project: Path, cfg: dict[str, Any], plan: dict[str, Any]) -> str:  # type: ignore[no-untyped-def]
+    out = planmod.submit(conn, project, cfg, copy.deepcopy(plan))
+    assert "error" not in out, out
+    planmod.approve(conn, project, out["plan_id"])
+    return str(out["plan_id"])
+
+
+def agent_payload(prompt: str, subagent_type: str = "implementer", model: str | None = "sonnet",
+                  effort: str | None = "medium", **extra: Any) -> dict[str, Any]:
+    p = load_payload("pre_agent")
+    p["tool_input"] = {"description": "x", "prompt": prompt, "subagent_type": subagent_type,
+                       "model": model, "effort": effort, "run_in_background": False}
+    p["tool_use_id"] = extra.pop("tool_use_id", "toolu_test")
+    p.update(extra)
+    return p
+
+
+def write_transcript(path: Path, prompt: str, usages: list[tuple[str, dict[str, int]]]) -> Path:
+    """Minimal subagent transcript in the shape recorded by spike S2/S3."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [{"type": "user", "message": {"role": "user", "content": prompt}}, {"type": "attachment"}]
+    for mid, u in usages:
+        rec = {"type": "assistant", "message": {"id": mid, "model": "claude-sonnet-5-5", "usage": u,
+                                                 "content": [{"type": "text", "text": "x"}]}}
+        lines.append(rec)
+    path.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
+    return path

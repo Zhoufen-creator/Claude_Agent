@@ -1,0 +1,11 @@
+{
+  "goal": "Deliberately invalid plan for the M2 acceptance test",
+  "source_docs": ["docs/SPEC.md"],
+  "tasks": [
+    {"id": "T-001", "title": "Cycle part one", "agent": "implementer", "description": "Depends on T-002 which depends on this one.", "acceptance_criteria": ["never runs"], "checks": [], "files": ["a.py"], "depends_on": ["T-002"]},
+    {"id": "T-002", "title": "Cycle part two", "agent": "implementer", "description": "Depends on T-001 which depends on this one.", "acceptance_criteria": ["never runs"], "checks": [], "files": ["b.py"], "depends_on": ["T-001"]},
+    {"id": "T-003", "title": "Unknown agent", "agent": "designer", "description": "Uses an agent type that does not exist.", "acceptance_criteria": ["never runs"], "checks": [], "files": ["c.py"], "depends_on": []},
+    {"id": "T-004", "title": "Bad check", "agent": "implementer", "description": "Uses a check command that is not allowlisted.", "acceptance_criteria": ["never runs"], "checks": ["rm -rf build && pytest"], "files": ["d.py"], "depends_on": []},
+    {"id": "T-005", "title": "Touches docs", "agent": "implementer", "description": "Lists a protected docs path in its files.", "acceptance_criteria": ["never runs"], "checks": [], "files": ["docs/SPEC.md"], "depends_on": []}
+  ]
+}

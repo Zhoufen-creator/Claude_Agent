@@ -1,0 +1,17 @@
+{
+  "goal": "Implement textstats M1 from docs/SPEC.md section 1",
+  "source_docs": ["README.md", "docs/SPEC.md"],
+  "milestone": "M1",
+  "tasks": [
+    {"id": "T-001", "title": "Core counting functions", "agent": "implementer",
+     "description": "Create textstats/__init__.py and textstats/core.py with count_words, count_lines and top_words exactly as in docs/SPEC.md section 1.1.",
+     "acceptance_criteria": ["count_words splits on whitespace runs", "count_lines handles empty text and trailing newline", "top_words lower-cases, strips punctuation, breaks ties alphabetically, raises ValueError for n < 1"],
+     "checks": ["python -m pytest -q tests/test_core.py"], "files": ["textstats/__init__.py", "textstats/core.py", "tests/test_core.py"],
+     "depends_on": [], "review": "auto"},
+    {"id": "T-002", "title": "Command line interface", "agent": "implementer",
+     "description": "Create textstats/cli.py and textstats/__main__.py implementing python -m textstats <file> [--top N] per docs/SPEC.md section 1.2.",
+     "acceptance_criteria": ["prints lines, words and top words in the specified format", "missing file prints to stderr and exits with code 2"],
+     "checks": ["python -m pytest -q tests/test_cli.py"], "files": ["textstats/cli.py", "textstats/__main__.py", "tests/test_cli.py"],
+     "depends_on": ["T-001"], "review": "auto"}
+  ]
+}

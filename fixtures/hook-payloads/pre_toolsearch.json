@@ -1,0 +1,17 @@
+{
+  "session_id": "1c1502f3-0eec-48ac-b177-fb85642b1302",
+  "transcript_path": "C:\\Users\\owner\\.claude\\projects\\C--proj\\1c1502f3-0eec-48ac-b177-fb85642b1302.jsonl",
+  "cwd": "C:\\proj",
+  "prompt_id": "806766fd-62cc-40a8-a574-b6f228c84881",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "ToolSearch",
+  "tool_input": {
+    "query": "select:mcp__spike__ping",
+    "max_results": 5
+  },
+  "tool_use_id": "toolu_01JnSmv1dpXP2kGU7DboQpXR"
+}
