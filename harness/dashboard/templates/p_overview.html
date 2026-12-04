@@ -1,0 +1,60 @@
+{% if d is none %}
+<p class="muted">No harness database yet. Start a Claude Code session in this project (hooks create it) or run <code>harness init</code>.</p>
+{% else %}
+{% set s = d.s %}{% set b = s.budget %}{% set bc = cfg.budget %}
+<div class="grid">
+  <div class="card">
+    <h3>5-hour window</h3>
+    <div class="big {{ 'err' if b.five_hour_pct is not none and b.five_hour_pct >= bc.five_hour_stop else ('warn' if b.five_hour_pct is not none and b.five_hour_pct >= bc.five_hour_warn else '') }}">{{ b.five_hour_pct | pct }}</div>
+    <div class="muted small">resets {{ b.five_hour_resets_at | reset }} · stop at {{ bc.five_hour_stop }}%</div>
+    <div class="bar"><span style="width: {{ b.five_hour_pct or 0 }}%"></span></div>
+    {% if d.sparkline %}<svg class="spark" width="160" height="28"><polyline points="{{ d.sparkline }}"/></svg>{% endif %}
+  </div>
+  <div class="card">
+    <h3>Weekly window</h3>
+    <div class="big {{ 'err' if b.weekly_pct is not none and b.weekly_pct >= bc.weekly_stop else ('warn' if b.weekly_pct is not none and b.weekly_pct >= bc.weekly_warn else '') }}">{{ b.weekly_pct | pct }}</div>
+    <div class="muted small">resets {{ b.weekly_resets_at | reset }} · stop at {{ bc.weekly_stop }}%</div>
+    <div class="bar"><span style="width: {{ b.weekly_pct or 0 }}%"></span></div>
+    {% if d.sparkline_week %}<svg class="spark" width="160" height="28"><polyline points="{{ d.sparkline_week }}"/></svg>{% endif %}
+  </div>
+  <div class="card">
+    <h3>Plan share of week</h3>
+    <div class="big">{{ '-' if b.plan_weekly_share is none else '%.1f'|format(b.plan_weekly_share) }}</div>
+    <div class="muted small">points · cap {{ bc.plan_weekly_share }} · tokens {{ '{:,}'.format(b.used_tokens) }}</div>
+    {% if b.stale %}<div class="warn small">usage data missing or stale ({{ b.snapshot_age_s if b.snapshot_age_s is not none else 'never' }}{{ 's' if b.snapshot_age_s is not none else '' }}): token cap applies</div>{% endif %}
+  </div>
+  <div class="card">
+    <h3>Progress</h3>
+    <div class="big">{{ d.done }}/{{ d.total }}</div>
+    <div class="muted small">tasks done · {{ d.denied }} denied dispatches</div>
+    <div class="bar"><span style="width: {{ (100 * d.done / d.total) if d.total else 0 }}%"></span></div>
+  </div>
+</div>
+{% if b.stop %}<div class="card err"><strong>Dispatch stopped:</strong> {{ b.stop }}</div>{% endif %}
+
+<h2>Plan</h2>
+{% if s.plan %}
+<div class="card">
+  <div><strong>{{ s.plan.plan_id }}</strong> revision {{ s.plan.revision }} · <span class="badge">{{ s.plan.status }}</span>
+    {% if s.approved_revision %}<span class="muted small">approved revision {{ s.approved_revision }}</span>{% endif %}</div>
+  <div>{{ s.plan.goal }}</div>
+  {% if s.plan.reject_reason %}<div class="warn small">Rejected: {{ s.plan.reject_reason }}</div>{% endif %}
+  {% if s.plan.status == 'proposed' %}<div class="small">Waiting for the owner: <code>harness plan show</code> then <code>harness plan approve {{ s.plan.plan_id }}</code></div>{% endif %}
+</div>
+{% else %}<p class="muted">No plan yet.</p>{% endif %}
+
+<h2>Running subagents</h2>
+{% if s.running %}
+<table><tr><th>Task</th><th>Role</th><th>Agent</th><th>Model</th><th>Effort</th><th>Attempt</th></tr>
+{% for r in s.running %}<tr><td>{% if r.task_id %}<a href="/tasks/{{ r.task_id }}">{{ r.task_id }}</a>{% else %}-{% endif %}</td><td>{{ r.role }}</td><td>{{ r.agent_type }}</td><td>{{ r.model }}</td><td>{{ r.effort }}</td><td>{{ r.attempt or '-' }}</td></tr>{% endfor %}
+</table>
+{% else %}<p class="muted">None.</p>{% endif %}
+
+<h2>Alerts</h2>
+{% if d.alerts %}
+<table><tr><th>Time</th><th>Level</th><th>Kind</th><th>Task</th><th>Message</th></tr>
+{% for a in d.alerts %}<tr><td class="small">{{ a.ts | local }}</td><td class="l-{{ a.level }}">{{ a.level }}</td><td>{{ a.kind }}</td><td>{{ a.task_id or '' }}</td><td>{{ a.message }}</td></tr>{% endfor %}
+</table>
+{% else %}<p class="muted">No alerts.</p>{% endif %}
+<p class="muted small">Updated {{ now }}</p>
+{% endif %}
