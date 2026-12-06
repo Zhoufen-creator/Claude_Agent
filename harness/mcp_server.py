@@ -25,7 +25,7 @@ def build_server(root: Path) -> Any:
 
     def _run(fn: Any, *args: Any, **kwargs: Any) -> str:
         cfg = config.load(root)
-        conn = db.connect(root)
+        conn = db.connect(root, cfg)
         try:
             return json.dumps(fn(conn, *args, cfg=cfg, **kwargs), default=str)
         finally:

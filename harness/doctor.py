@@ -12,10 +12,10 @@ from typing import Any
 
 from . import config, db
 from . import platform as plat
+from .compat import MIN_CLAUDE_CODE_VERSION
 
 KNOWN_FRONTMATTER = {"name", "description", "tools", "disallowedTools", "model", "effort", "maxTurns", "skills",
                      "permissionMode", "color", "mcpServers", "hooks", "memory", "background", "isolation"}
-MIN_CLAUDE = (2, 1, 292)
 WORKERS = ("implementer", "tester", "reviewer")
 AGENTS = ("orchestrator", "planner", "implementer", "tester", "reviewer")
 
@@ -74,10 +74,11 @@ def run(root: Path, offline: bool = False) -> Report:
         out = subprocess.run([exe or "claude", "--version"], capture_output=True, text=True, timeout=20).stdout
         m = re.search(r"(\d+)\.(\d+)\.(\d+)", out)
         v = tuple(int(x) for x in m.groups()) if m else None
-        if v and v >= MIN_CLAUDE:
+        if v and v >= MIN_CLAUDE_CODE_VERSION:
             r.add("OK", "claude", f"Claude Code {'.'.join(map(str, v))}")
         else:
-            r.add("FAIL", "claude", f"need Claude Code >= {'.'.join(map(str, MIN_CLAUDE))}, found {out.strip() or 'none'}")
+            r.add("FAIL", "claude", f"need Claude Code >= {'.'.join(map(str, MIN_CLAUDE_CODE_VERSION))}, "
+                                    f"found {out.strip() or 'none'}")
     except (OSError, subprocess.SubprocessError) as e:
         r.add("FAIL", "claude", f"claude not runnable: {e}")
 
@@ -173,7 +174,7 @@ def run(root: Path, offline: bool = False) -> Report:
 
     # 7. state dir + DB
     try:
-        conn = db.connect(root)
+        conn = db.connect(root, cfg)
         mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
         ignored = subprocess.run(["git", "check-ignore", "-q", ".harness/harness.db"], cwd=root,
                                  capture_output=True).returncode == 0
@@ -212,7 +213,8 @@ def run(root: Path, offline: bool = False) -> Report:
                 "acceptance_criteria": ["No reference to MAX_ITEMS remains", "pytest passes"],
                 "files": ["app/config.py"], "depends_on": []}
         try:
-            res = JevClient(cfg).ask(build_state(card, 1, None, cfg["jev"]["max_state_chars"]))
+            res = JevClient(cfg).ask(build_state(card, 1, None, cfg["jev"]["max_state_chars"],
+                                                 cfg["jev"]["min_text_chars"]))
             r.add("OK", "jev", f"answered in {res.latency_ms} ms (complexity {res.signals.complexity:.2f})")
         except JevError as e:
             r.add("FAIL", "jev", f"{e.kind}: {e}")

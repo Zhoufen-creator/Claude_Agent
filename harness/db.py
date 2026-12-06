@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = "1"
-BUSY_TIMEOUT_MS = 5000
 
 # Deviations from ARCHITECTURE §9 (reported in reports/M1-report.md):
 #  runs.protected_snapshot  - hashes of protected files at dispatch, used by docs_unchanged
@@ -130,13 +129,18 @@ def db_path(root: Path) -> Path:
     return state_dir(root) / "harness.db"
 
 
-def connect(root: Path) -> sqlite3.Connection:
+def busy_timeout_ms(cfg: dict[str, Any]) -> int:
+    return int(cfg["recording"]["db_busy_timeout_ms"])
+
+
+def connect(root: Path, cfg: dict[str, Any]) -> sqlite3.Connection:
     """Read-write connection; creates the database and schema if needed."""
     path = db_path(root)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000, isolation_level=None)
+    ms = busy_timeout_ms(cfg)
+    conn = sqlite3.connect(path, timeout=ms / 1000, isolation_level=None)
     conn.row_factory = sqlite3.Row
-    conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+    conn.execute(f"PRAGMA busy_timeout = {ms}")
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA synchronous = NORMAL")
@@ -155,14 +159,15 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
 
 
-def connect_ro(root: Path) -> sqlite3.Connection | None:
+def connect_ro(root: Path, cfg: dict[str, Any]) -> sqlite3.Connection | None:
     """Read-only connection for the dashboard; None if the database does not exist yet."""
     path = db_path(root)
     if not path.exists():
         return None
-    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=BUSY_TIMEOUT_MS / 1000)
+    ms = busy_timeout_ms(cfg)
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=ms / 1000)
     conn.row_factory = sqlite3.Row
-    conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+    conn.execute(f"PRAGMA busy_timeout = {ms}")
     return conn
 
 

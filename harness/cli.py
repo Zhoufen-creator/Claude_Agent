@@ -29,7 +29,7 @@ def cmd_plan_show(args: argparse.Namespace) -> int:
     from . import plan as planmod
 
     root = _root(args)
-    conn = db.connect(root)
+    conn = db.connect(root, config.load(root))
     pid = args.plan_id or planmod.current_plan_id(conn)
     if not pid:
         print("no plan yet")
@@ -89,7 +89,7 @@ def cmd_plan_approve(args: argparse.Namespace) -> int:
     if not _confirm(args.plan_id, "approve"):
         return 2
     root = _root(args)
-    conn = db.connect(root)
+    conn = db.connect(root, config.load(root))
     try:
         out = planmod.approve(conn, root, args.plan_id)
     except ValueError as e:
@@ -106,7 +106,7 @@ def cmd_plan_reject(args: argparse.Namespace) -> int:
     if not _confirm(args.plan_id, "reject"):
         return 2
     root = _root(args)
-    conn = db.connect(root)
+    conn = db.connect(root, config.load(root))
     try:
         out = planmod.reject(conn, root, args.plan_id, args.reason)
     except ValueError as e:
@@ -124,7 +124,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     root = _root(args)
     cfg = config.load(root)
-    conn = db.connect(root)
+    conn = db.connect(root, cfg)
     s = status.get_status(conn, cfg, verbose=False)
     if args.json:
         print(json.dumps(s, indent=2, default=str))
@@ -217,7 +217,8 @@ def init_project(target: Path) -> list[str]:
             fh.write(".harness/\n")
         msgs.append("added .harness/ to .gitignore")
     (target / "reports").mkdir(exist_ok=True)
-    db.connect(target).close()
+    cfg = config.load(target)
+    db.connect(target, cfg).close()
     msgs.append("initialised .harness/harness.db")
     return msgs
 

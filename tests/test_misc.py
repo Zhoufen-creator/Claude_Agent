@@ -98,7 +98,7 @@ def test_redact_and_truncate() -> None:
     assert "[REDACTED]" in redact("use sk-abcdefghijklmnopqrstuvwxyz and API_KEY=secret123")
     assert "secret123" not in redact("API_KEY=secret123")
     big = card("T-001", description="d" * 50000)
-    st = build_state(big, 1, None, 12000)
+    st = build_state(big, 1, None, 12000, 200)
     assert len(json.dumps(st["task"])) <= 12000 and st["task"]["file_count"] == 1
 
 
@@ -142,7 +142,7 @@ def _writer(root: str, n: int, q) -> None:  # type: ignore[no-untyped-def]
     cfg = c.load(root_p)
     errors = 0
     for i in range(n):
-        conn = db.connect(root_p)
+        conn = db.connect(root_p, cfg)
         try:
             record(conn, cfg, {"hook_event_name": "PostToolUse", "session_id": f"s{i}", "tool_name": "Read"})
         except Exception:  # noqa: BLE001
@@ -153,7 +153,7 @@ def _writer(root: str, n: int, q) -> None:  # type: ignore[no-untyped-def]
 
 
 def test_parallel_hook_writers_no_lock_errors(project: Path) -> None:
-    db.connect(project).close()
+    db.connect(project, config.load(project)).close()
     q: mp.Queue = mp.Queue()
     procs = [mp.Process(target=_writer, args=(str(project), 40, q)) for _ in range(3)]
     for p in procs:
@@ -161,7 +161,7 @@ def test_parallel_hook_writers_no_lock_errors(project: Path) -> None:
     for p in procs:
         p.join(60)
     assert sum(q.get() for _ in procs) == 0
-    conn = db.connect(project)
+    conn = db.connect(project, config.load(project))
     assert db.one(conn, "SELECT COUNT(*) AS n FROM events")["n"] == 120
     conn.close()
 
@@ -255,6 +255,80 @@ def test_reports_max_words_config(tmp_path: Path) -> None:
     assert "reports.max_words" in str(e.value)
 
 
+def test_moved_constants_have_unchanged_defaults() -> None:
+    d = config.defaults()
+    assert d["jev"]["retries"] == 1 and d["jev"]["min_text_chars"] == 200
+    assert d["recording"]["db_busy_timeout_ms"] == 5000
+
+
+def test_installed_toml_without_new_keys_gets_defaults(tmp_path: Path) -> None:
+    """An older harness.toml that predates the new keys still loads: missing keys come from the template."""
+    (tmp_path / "harness.toml").write_text('[jev]\ntimeout_s = 5\nretry_delay_s = 1\n[recording]\ndb_retries = 3\n')
+    cfg = config.load(tmp_path)
+    assert cfg["jev"]["retries"] == 1 and cfg["jev"]["min_text_chars"] == 200
+    assert cfg["recording"]["db_busy_timeout_ms"] == 5000
+
+
+@pytest.mark.parametrize("toml,key", [
+    ("[jev]\nretries = -1\n", "jev.retries"),
+    ("[jev]\nretries = 1.5\n", "jev.retries"),
+    ("[jev]\nmin_text_chars = 0\n", "jev.min_text_chars"),
+    ("[recording]\ndb_busy_timeout_ms = true\n", "recording.db_busy_timeout_ms"),
+])
+def test_moved_constants_are_validated(tmp_path: Path, toml: str, key: str) -> None:
+    (tmp_path / "harness.toml").write_text(toml)
+    with pytest.raises(config.ConfigError) as e:
+        config.load(tmp_path)
+    assert key in str(e.value)
+
+
+@pytest.mark.parametrize("retries", [0, 1, 2])
+def test_jev_retries_from_config(project: Path, retries: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = copy.deepcopy(config.load(project))
+    monkeypatch.setenv(cfg["jev"]["api_key_env"], "test-key")
+    cfg["jev"].update(retries=retries, retry_delay_s=0)
+    calls = []
+
+    def busy(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(503, text="busy")
+
+    with pytest.raises(JevError):
+        JevClient(cfg, httpx.MockTransport(busy)).ask({"task": {}})
+    assert len(calls) == 1 + retries
+
+
+def test_min_text_chars_from_argument() -> None:
+    big = {"title": "t", "description": "d" * 5000, "acceptance_criteria": ["a"], "files": []}
+    st = build_state(big, 1, None, 300, 400)  # cannot fit: text stops at min_chars
+    assert len(st["task"]["description"]) == 401  # min_chars plus the ellipsis
+
+
+def test_busy_timeout_from_config(project: Path) -> None:
+    cfg = copy.deepcopy(config.load(project))
+    cfg["recording"]["db_busy_timeout_ms"] = 1234
+    conn = db.connect(project, cfg)
+    try:
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 1234
+    finally:
+        conn.close()
+    ro = db.connect_ro(project, cfg)
+    assert ro is not None
+    try:
+        assert ro.execute("PRAGMA busy_timeout").fetchone()[0] == 1234
+    finally:
+        ro.close()
+
+
+def test_doctor_reads_min_version_from_compat(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from harness import compat
+
+    assert compat.MIN_CLAUDE_CODE_VERSION == (2, 1, 292)
+    monkeypatch.setattr(doctor, "MIN_CLAUDE_CODE_VERSION", (999, 0, 0))
+    rep = doctor.run(project, offline=True)
+    assert any(lv == "FAIL" and n == "claude" and "999.0.0" in m for lv, n, m in rep.items)
+
+
 def _report(tmp_path: Path, text: str) -> None:
     p = checks.report_path(tmp_path, "T-001", 1)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -320,7 +394,7 @@ def test_build_state_terminates_with_long_text() -> None:
 
     big = {"title": "t", "description": "d" * 20000, "acceptance_criteria": ["a"] * 50, "files": ["f.py"] * 50}
     out: dict[str, object] = {}
-    th = threading.Thread(target=lambda: out.update(s=build_state(big, 2, "f" * 1000, 12000)), daemon=True)
+    th = threading.Thread(target=lambda: out.update(s=build_state(big, 2, "f" * 1000, 12000, 200)), daemon=True)
     th.start()
     th.join(5)
     assert not th.is_alive(), "build_state did not terminate"

@@ -111,7 +111,11 @@ def main(stdin: Any = None, stdout: Any = None) -> int:
         from . import config, db
 
         root = config.find_root(data.get("cwd") or _get(data, "workspace", "project_dir"))
-        conn = db.connect(root)
+        try:
+            cfg = config.load(root)
+        except config.ConfigError:
+            cfg = config.defaults()  # a broken harness.toml must not stop usage snapshots
+        conn = db.connect(root, cfg)
         try:
             record_snapshot(conn, data)
             progress = plan_progress(conn)

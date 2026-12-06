@@ -55,7 +55,7 @@ def cfg(project: Path) -> dict[str, Any]:
 
 @pytest.fixture
 def conn(project: Path):  # type: ignore[no-untyped-def]
-    c = db.connect(project)
+    c = db.connect(project, config.load(project))
     yield c
     c.close()
 

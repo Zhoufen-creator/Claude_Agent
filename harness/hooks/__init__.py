@@ -18,7 +18,7 @@ def _load(payload: dict[str, Any]) -> tuple[Any, Any, Any]:
 
     root = config.find_root(payload.get("cwd"))
     cfg = config.load(root)
-    conn = db.connect(root)
+    conn = db.connect(root, cfg)
     return root, cfg, conn
 
 

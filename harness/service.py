@@ -69,7 +69,8 @@ def compute_work_decision(cfg: dict[str, Any], card: dict[str, Any], attempt: in
     if cfg["jev"]["enabled"]:
         client = jev or JevClient(cfg)
         try:
-            res = client.ask(build_state(card, attempt, previous_failure, cfg["jev"]["max_state_chars"]))
+            res = client.ask(build_state(card, attempt, previous_failure, cfg["jev"]["max_state_chars"],
+                                         cfg["jev"]["min_text_chars"]))
             sig, latency, usage = res.signals, res.latency_ms, res.usage
             answers = {"question_set": cfg["jev"]["question_set"], "model": res.model, "answers": res.answers,
                        "signals": _signals_dict(sig)}

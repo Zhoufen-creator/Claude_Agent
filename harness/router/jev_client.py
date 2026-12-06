@@ -49,17 +49,15 @@ QUESTIONS_Q1: dict[str, Any] = {
 }
 QUESTION_SETS = {"q1": QUESTIONS_Q1}
 
-MIN_TEXT_CHARS = 200  # free text is never shortened below this many characters
+def _shorten(text: str, over: int, min_chars: int) -> str:
+    """Cut `over` characters (plus room for the ellipsis) but keep at least `min_chars`."""
+    return text[: max(min_chars, len(text) - over - 20)] + "…"
 
 
-def _shorten(text: str, over: int) -> str:
-    """Cut `over` characters (plus room for the ellipsis) but keep at least MIN_TEXT_CHARS."""
-    return text[: max(MIN_TEXT_CHARS, len(text) - over - 20)] + "…"
-
-
-def build_state(card: dict[str, Any], attempt: int, previous_failure: str | None, max_chars: int) -> dict[str, Any]:
-    """state.task per INTEGRATION §2.3, redacted; free text, then list items, are shortened until the JSON fits
-    max_chars. Each step must shrink the payload, so the loop always ends."""
+def build_state(card: dict[str, Any], attempt: int, previous_failure: str | None, max_chars: int,
+                min_chars: int) -> dict[str, Any]:
+    """state.task per INTEGRATION §2.3, redacted; free text (down to `[jev].min_text_chars`), then list items, are
+    shortened until the JSON fits `[jev].max_state_chars`. Each step must shrink the payload, so the loop ends."""
     task: dict[str, Any] = {
         "title": redact(str(card.get("title", ""))),
         "agent": card.get("agent"),
@@ -74,10 +72,10 @@ def build_state(card: dict[str, Any], attempt: int, previous_failure: str | None
     while len(json.dumps(task)) > max_chars:
         over = len(json.dumps(task)) - max_chars
         pf = task["previous_failure"]
-        if pf and len(_shorten(pf, over)) < len(pf):
-            task["previous_failure"] = _shorten(pf, over)
-        elif len(_shorten(task["description"], over)) < len(task["description"]):
-            task["description"] = _shorten(task["description"], over)
+        if pf and len(_shorten(pf, over, min_chars)) < len(pf):
+            task["previous_failure"] = _shorten(pf, over, min_chars)
+        elif len(_shorten(task["description"], over, min_chars)) < len(task["description"]):
+            task["description"] = _shorten(task["description"], over, min_chars)
         elif len(task["acceptance_criteria"]) > 1:
             task["acceptance_criteria"] = task["acceptance_criteria"][:-1]
         elif len(task["files"]) > 1:
@@ -145,7 +143,7 @@ class JevClient:
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         timeout = float(self.cfg["timeout_s"])
         start = time.monotonic()
-        attempts = 2  # one retry on 429/5xx (INTEGRATION §2.4)
+        attempts = 1 + int(self.cfg["retries"])  # retries on 429/5xx (INTEGRATION §2.4)
         with httpx.Client(timeout=timeout, transport=self.transport) as client:
             for i in range(attempts):
                 try:

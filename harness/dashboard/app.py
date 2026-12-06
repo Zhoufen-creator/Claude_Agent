@@ -53,7 +53,7 @@ def create_app(root: Path, cfg: dict[str, Any] | None = None) -> FastAPI:
         return templates.TemplateResponse(request, template, {**ctx, "now": datetime.now().strftime("%H:%M:%S")})
 
     def with_conn(fn: Any) -> Any:
-        conn = db.connect_ro(root)
+        conn = db.connect_ro(root, conf())
         if conn is None:
             return None
         try:

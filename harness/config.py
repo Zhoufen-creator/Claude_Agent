@@ -71,6 +71,10 @@ def load(root: Path) -> Config:
     return cfg
 
 
+def _is_int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def validate(cfg: Config) -> list[str]:
     p: list[str] = []
     r = cfg.get("routing", {})
@@ -105,9 +109,14 @@ def validate(cfg: Config) -> list[str]:
         v = b.get(k)
         if not isinstance(v, (int, float)) or not 0 <= v <= 100:
             p.append(f"budget.{k} must be a percentage 0-100")
-    mw = cfg.get("reports", {}).get("max_words")
-    if not isinstance(mw, int) or isinstance(mw, bool) or mw <= 0:
-        p.append("reports.max_words must be a positive integer")
+    for key, value, minimum in (
+        ("reports.max_words", cfg.get("reports", {}).get("max_words"), 1),
+        ("jev.retries", cfg.get("jev", {}).get("retries"), 0),
+        ("jev.min_text_chars", cfg.get("jev", {}).get("min_text_chars"), 1),
+        ("recording.db_busy_timeout_ms", cfg.get("recording", {}).get("db_busy_timeout_ms"), 1),
+    ):
+        if not _is_int(value) or value < minimum:
+            p.append(f"{key} must be an integer >= {minimum}")
     if cfg.get("dashboard", {}).get("host") not in ("127.0.0.1", "localhost", "::1"):
         p.append("dashboard.host must be a loopback address (NFR-1)")
     return p
