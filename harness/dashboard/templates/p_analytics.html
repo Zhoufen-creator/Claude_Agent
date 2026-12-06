@@ -1,21 +1,19 @@
 {% if d is none %}<p class="muted">No data yet.</p>{% else %}
-<div class="grid">
-  <div class="card"><h3>Work routing decisions</h3><div class="big">{{ d.decisions }}</div></div>
-  <div class="card"><h3>Fallback rate</h3><div class="big {{ 'warn' if d.fallback_rate else '' }}">{{ '-' if d.fallback_rate is none else '%.0f%%'|format(100 * d.fallback_rate) }}</div><div class="muted small">decisions made without Jev</div></div>
-  <div class="card"><h3>Overrides</h3><div class="big">{{ d.overrides }}</div><div class="muted small">upward, by the orchestrator</div></div>
-  <div class="card"><h3>Needs refinement</h3><div class="big">{{ d.refinements }}</div></div>
-</div>
-<h2>Per tier</h2>
+<p class="muted">How tasks were split between Claude models, and how often each passed on the first attempt.</p>
 <table>
-<tr><th>Tier</th><th class="num">Tasks</th><th class="num">Runs</th><th class="num">First-attempt pass rate</th><th class="num">Avg tokens / run</th><th class="num">Escalated runs</th><th class="num">API-equivalent $</th></tr>
+<tr><th>Model</th><th class="num">Tasks</th><th class="num">Runs</th><th class="num">Passed first time</th><th class="num">Avg tokens per run</th><th class="num">Retried runs</th></tr>
 {% for t in d.tiers %}
-<tr><td>{{ t.tier }}</td><td class="num">{{ t.tasks }}</td><td class="num">{{ t.runs }}</td>
-<td class="num">{% if t.first_pass_rate is defined and t.first_pass_rate is not none %}{{ '%.0f%%'|format(100 * t.first_pass_rate) }} <span class="muted small">(n={{ t.first_decided }})</span>{% else %}-{% endif %}</td>
+<tr><td><strong>{{ t.tier }}</strong></td><td class="num">{{ t.tasks }}</td><td class="num">{{ t.runs }}</td>
+<td class="num">{% if t.first_pass_rate is defined and t.first_pass_rate is not none %}{{ '%.0f%%'|format(100 * t.first_pass_rate) }} <span class="muted small">of {{ t.first_decided }}</span>{% else %}-{% endif %}</td>
 <td class="num">{{ '{:,.0f}'.format(t.avg_tokens) if t.avg_tokens is defined else '-' }}</td>
-<td class="num">{{ t.escalations if t.escalations is defined else '-' }}</td>
-<td class="num">{{ '%.3f'|format(t.api_equiv_usd) if t.api_equiv_usd is defined else '-' }}</td></tr>
+<td class="num">{{ t.escalations if t.escalations is defined else '-' }}</td></tr>
 {% endfor %}
 </table>
-<p class="muted small">API-equivalent cost uses <code>[pricing]</code> in harness.toml as a relative weight between tiers; it is not a bill. Tune thresholds only after ~30 tasks with outcomes.</p>
+<div class="tiles">
+  <div class="tile"><div class="label">Model choices</div><div class="value">{{ d.decisions }}</div><div class="sub">work assignments made</div></div>
+  <div class="tile"><div class="label">Chosen by default rule</div><div class="value">{{ '-' if d.fallback_rate is none else '%.0f%%'|format(100 * d.fallback_rate) }}</div><div class="sub">the complexity estimate was unavailable</div></div>
+  <div class="tile"><div class="label">Raised by the orchestrator</div><div class="value">{{ d.overrides }}</div><div class="sub">moved to a stronger model</div></div>
+  <div class="tile"><div class="label">Sent back as unclear</div><div class="value">{{ d.refinements }}</div><div class="sub">task card needed more detail</div></div>
+</div>
 {% endif %}
-<p class="muted small">Updated {{ now }}</p>
+<div class="updated">Updated {{ now }}</div>

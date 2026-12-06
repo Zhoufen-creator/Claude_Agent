@@ -1,0 +1,32 @@
+{% macro col_class(status) -%}
+{{ {'pending': 'waiting', 'ready': 'ready', 'routed': 'ready', 'running': 'progress', 'reviewing': 'progress',
+    'awaiting_decision': 'progress', 'checks_failed': 'attention', 'needs_refinement': 'attention', 'done': 'done',
+    'abandoned': 'abandoned'}.get(status, 'waiting') }}
+{%- endmacro %}
+
+{% macro segbar(segments, thin=false) -%}
+<div class="segbar{{ ' thin' if thin else '' }}" role="img" aria-label="{% for s in segments %}{{ s.title }} {{ s.n }}{{ ', ' if not loop.last }}{% endfor %}">
+  {% for s in segments %}{% if s.n %}<span class="seg-{{ s.key }}" style="flex: {{ s.n }}" title="{{ s.title }}: {{ s.n }}"></span>{% endif %}{% endfor %}
+</div>
+{%- endmacro %}
+
+{% macro legend(segments) -%}
+<div class="legend">{% for s in segments %}<span><i class="seg-{{ s.key }}"></i>{{ s.title }} {{ s.n }}</span>{% endfor %}</div>
+{%- endmacro %}
+
+{% macro usage_tiles(u, b, bc) -%}
+<div class="tile">
+  <div class="label">Claude usage · 5-hour window</div>
+  {% set v = u.five_hour_pct if u else none %}
+  <div class="value">{{ v | pct }}</div>
+  <div class="sub">{% if u %}resets {{ u.five_hour_resets_at | reset }}{% if bc %} · harness pauses at {{ bc.five_hour_stop }}%{% endif %}{% else %}not reported yet{% endif %}</div>
+  <div class="meter {{ 'bad' if bc and v is not none and v >= bc.five_hour_stop else ('warn' if bc and v is not none and v >= bc.five_hour_warn else '') }}"><span style="width: {{ v or 0 }}%"></span></div>
+</div>
+<div class="tile">
+  <div class="label">Claude usage · this week</div>
+  {% set w = u.seven_day_pct if u else none %}
+  <div class="value">{{ w | pct }}</div>
+  <div class="sub">{% if u %}resets {{ u.seven_day_resets_at | reset }}{% if bc %} · pauses at {{ bc.weekly_stop }}%{% endif %}{% else %}not reported yet{% endif %}</div>
+  <div class="meter {{ 'bad' if bc and w is not none and w >= bc.weekly_stop else ('warn' if bc and w is not none and w >= bc.weekly_warn else '') }}"><span style="width: {{ w or 0 }}%"></span></div>
+</div>
+{%- endmacro %}

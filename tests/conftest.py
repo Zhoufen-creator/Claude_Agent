@@ -37,6 +37,14 @@ def make_plan(*cards: dict[str, Any], goal: str = "Build the sample project mile
     return {"goal": goal, "source_docs": ["README.md", "docs/"], "tasks": list(cards)}
 
 
+@pytest.fixture(autouse=True)
+def isolated_registry(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Never touch the owner's real registry in %LOCALAPPDATA%."""
+    p = tmp_path_factory.mktemp("registry") / "registry.db"
+    monkeypatch.setenv("HARNESS_REGISTRY", str(p))
+    return p
+
+
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("HARNESS_PROJECT", raising=False)

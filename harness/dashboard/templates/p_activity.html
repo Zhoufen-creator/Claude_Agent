@@ -1,14 +1,10 @@
-{% if not events %}<p class="muted">No events recorded yet.</p>{% else %}
-<table>
-<tr><th>Time</th><th>Event</th><th>Tool</th><th>Agent</th><th>Task</th><th>Session</th></tr>
+{% if not events %}<p class="muted">Nothing has happened in this project yet.</p>{% else %}
+<ul class="timeline">
 {% for e in events %}
-<tr>
-  <td class="small">{{ e.ts | local }}</td><td>{{ e.hook_event }}</td><td>{{ e.tool_name or '' }}</td>
-  <td>{{ e.agent_type or 'main' }}{% if e.agent_id %} <span class="muted small">{{ e.agent_id[:8] }}</span>{% endif %}</td>
-  <td>{% if e.task_id %}<a href="/tasks/{{ e.task_id }}">{{ e.task_id }}</a>{% endif %}</td>
-  <td class="muted small">{{ e.session_id[:8] }}</td>
-</tr>
+<li><span class="when">{{ e.ts | when }}</span>
+  <span>{% if e.task_id %}<a href="{{ base }}/tasks/{{ e.task_id }}"><code>{{ e.task_id }}</code></a>{% endif %}</span>
+  <span class="k-{{ e.kind }}">{{ e.text }}</span></li>
 {% endfor %}
-</table>
+</ul>
 {% endif %}
-<p class="muted small">Updated {{ now }}</p>
+<div class="updated">Updated {{ now }}</div>

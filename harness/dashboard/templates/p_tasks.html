@@ -1,24 +1,25 @@
+{% from "_macros.html" import col_class %}
 {% if d is none or d.plan is none %}
 <p class="muted">No plan yet.</p>
 {% else %}
-<p><strong>{{ d.plan.plan_id }}</strong> revision {{ d.plan.revision }} · {{ d.plan.status }} — {{ d.plan.goal }}</p>
-{% if not d.tasks %}<p class="muted">Tasks appear after the owner approves the plan.</p>{% else %}
+<h1>{{ d.plan.goal }}</h1>
+<p class="small muted">Plan {{ d.plan.plan_id }} · revision {{ d.plan.revision }} · {{ d.plan.status }}</p>
+{% if not d.tasks %}<p class="muted">Tasks appear after you approve the plan.</p>{% else %}
 <table>
-<tr><th>Task</th><th>Title</th><th>Status</th><th>Agent</th><th>Model / effort</th><th>Source</th><th class="num">Attempt</th><th>Checks</th><th>Review</th></tr>
+<tr><th>Task</th><th>Title</th><th>Status</th><th>Done by</th><th>Model</th><th class="num">Attempt</th><th>Checks</th><th>Review</th></tr>
 {% for t in d.tasks %}
 <tr>
-  <td><a href="/tasks/{{ t.id }}">{{ t.id }}</a></td>
+  <td><a href="{{ base }}/tasks/{{ t.id }}"><code>{{ t.id }}</code></a></td>
   <td>{{ t.title }}</td>
-  <td class="s-{{ t.status }}">{{ t.status }}</td>
+  <td><span class="chip c-{{ col_class(t.status) }}">{{ t.status | replace('_', ' ') }}</span></td>
   <td>{{ t.agent }}</td>
-  <td>{% if t.decision %}{{ t.decision.final_model }} / {{ t.decision.final_effort }}{% else %}-{% endif %}</td>
-  <td>{% if t.decision %}<span class="{{ 'warn' if t.decision.source == 'fallback' else '' }}">{{ t.decision.source }}</span>{% if t.decision.override_reason %} <span class="small muted">override</span>{% endif %}{% else %}-{% endif %}</td>
+  <td>{% if t.decision %}{{ t.decision.final_model }} · {{ t.decision.final_effort }}{% if t.decision.source == 'fallback' %} <span class="small muted">(default rule)</span>{% endif %}{% else %}<span class="muted">-</span>{% endif %}</td>
   <td class="num">{{ t.attempt }}</td>
-  <td>{% if t.checks %}{% if t.checks.passed %}<span class="ok">pass</span>{% else %}<span class="err">fail: {{ t.checks.failed | join(', ') }}</span>{% endif %}{% else %}-{% endif %}</td>
-  <td>{% if t.review %}<span class="{{ 'ok' if t.review.verdict == 'pass' else 'err' }}">{{ t.review.verdict }}</span>{% else %}-{% endif %}</td>
+  <td>{% if t.checks %}{% if t.checks.passed %}<span class="ok">✓ passed</span>{% else %}<span class="bad">✗ {{ t.checks.failed | join(', ') }}</span>{% endif %}{% else %}<span class="muted">-</span>{% endif %}</td>
+  <td>{% if t.review %}<span class="{{ 'ok' if t.review.verdict == 'pass' else 'bad' }}">{{ '✓' if t.review.verdict == 'pass' else '✗' }} {{ t.review.verdict }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
 </tr>
 {% endfor %}
 </table>
 {% endif %}
-<p class="muted small">Updated {{ now }}</p>
+<div class="updated">Updated {{ now }}</div>
 {% endif %}

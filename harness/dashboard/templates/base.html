@@ -2,20 +2,24 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>{{ title }} · Harness</title>
+<title>{{ title }}{% if project %} · {{ project.name }}{% endif %} · Harness</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script src="/static/htmx.min.js"></script>
-<link rel="stylesheet" href="/static/style.css">
+<script src="/static/htmx.min.js?v={{ asset_v }}"></script>
+<link rel="stylesheet" href="/static/style.css?v={{ asset_v }}">
 </head>
 <body>
 <header>
-  <strong>Claude Code Harness</strong>
+  <a href="/" class="brand">Harness</a>
+  <nav>
+    <a href="/" class="{{ 'active' if not project else '' }}">All projects</a>
+  </nav>
+  {% if project %}<span class="project">{{ project.name }}</span>{% endif %}
   <nav>
     {% for key, label in pages.items() %}
-    <a href="{{ '/' if key == 'overview' else '/' ~ key }}" class="{{ 'active' if page == key else '' }}">{{ label }}</a>
+    {% if project %}<a href="{{ base if key == 'overview' else base ~ '/' ~ key }}" class="{{ 'active' if page == key else '' }}">{{ label }}</a>
+    {% else %}<span class="disabled" aria-disabled="true" title="Open a project first">{{ label }}</span>{% endif %}
     {% endfor %}
   </nav>
-  <span class="muted small">{{ root }}</span>
 </header>
 <main>
   <div hx-get="{{ partial }}" hx-trigger="load, every {{ poll_ms }}ms" hx-swap="innerHTML">

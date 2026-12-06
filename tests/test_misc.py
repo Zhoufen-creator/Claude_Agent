@@ -172,33 +172,47 @@ def test_parallel_hook_writers_no_lock_errors(project: Path) -> None:
 def test_dashboard_pages(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
     from fastapi.testclient import TestClient
 
-    from harness import service
+    from harness import registry, service
     from harness.dashboard.app import create_app
 
-    client = TestClient(create_app(project, cfg))
-    assert "No harness database" not in client.get("/p/overview").text
+    pid = registry.register(project, cfg)
+    client = TestClient(create_app(cfg))
+    base = f"/projects/{pid}"
+    assert "No harness database" not in client.get(f"{base}/p/overview").text
     submit_and_approve(conn, project, cfg, make_plan(card("T-001")))
     service.route_task(conn, project, cfg, "T-001", "work")
     statusline.record_snapshot(conn, SL)
-    for url in ("/", "/tasks", "/tasks/T-001", "/activity", "/analytics"):
+    for url in ("/", base, f"{base}/tasks", f"{base}/tasks/T-001", f"{base}/activity", f"{base}/analytics"):
         r = client.get(url)
         assert r.status_code == 200 and "hx-get" in r.text
-    ov = client.get("/p/overview").text
+    ov = client.get(f"{base}/p/overview").text
     assert "42%" in ov and "18%" in ov
-    assert "T-001" in client.get("/p/tasks").text and "fallback" in client.get("/p/tasks").text
-    assert "sonnet / medium" in client.get("/p/tasks/T-001").text
-    assert client.get("/p/tasks/T-999").status_code == 404
-    assert "sonnet" in client.get("/p/analytics").text
+    assert "Build the sample project milestone" in ov and "From docs: README.md, docs/" in ov
+    assert f'href="{base}/tasks/T-001"' in ov and "model chosen" in ov and "sonnet · medium" in ov
+    assert str(project) not in ov  # no internal paths on the board
+    tasks = client.get(f"{base}/p/tasks").text
+    assert "T-001" in tasks and "(default rule)" in tasks and f'href="{base}/tasks/T-001"' in tasks
+    detail = client.get(f"{base}/p/tasks/T-001").text
+    assert "sonnet · medium effort" in detail and "first criterion holds" in detail
+    assert client.get(f"{base}/p/tasks/T-999").status_code == 404
+    assert "sonnet" in client.get(f"{base}/p/analytics").text
+    assert "assigned to sonnet" in client.get(f"{base}/p/activity").text
+    assert client.get("/projects/999").status_code == 404
     assert client.get("/static/htmx.min.js").status_code == 200
+    assert client.get("/healthz").json() == {"app": "cc-harness"}
 
 
 def test_dashboard_without_db(tmp_path: Path) -> None:
     from fastapi.testclient import TestClient
 
+    from harness import registry
     from harness.dashboard.app import create_app
 
-    client = TestClient(create_app(tmp_path, config.defaults()))
-    assert "No harness database" in client.get("/p/overview").text
+    cfg = config.defaults()
+    pid = registry.register(tmp_path, cfg)
+    client = TestClient(create_app(cfg))
+    assert "No harness database" in client.get(f"/projects/{pid}/p/overview").text
+    assert "Nothing recorded yet" in client.get("/p/projects").text
 
 
 # ---------------------------------------------------------------- init / doctor / config

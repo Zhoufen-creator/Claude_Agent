@@ -15,6 +15,7 @@ from typing import Any
 TIERS = ("haiku", "sonnet", "opus")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 CONFIG_NAME = "harness.toml"
+BROWSERS = ("edge", "default", "none")
 
 Config = dict[str, Any]
 
@@ -114,9 +115,13 @@ def validate(cfg: Config) -> list[str]:
         ("jev.retries", cfg.get("jev", {}).get("retries"), 0),
         ("jev.min_text_chars", cfg.get("jev", {}).get("min_text_chars"), 1),
         ("recording.db_busy_timeout_ms", cfg.get("recording", {}).get("db_busy_timeout_ms"), 1),
+        ("dashboard.active_window_s", cfg.get("dashboard", {}).get("active_window_s"), 1),
+        ("dashboard.start_timeout_s", cfg.get("dashboard", {}).get("start_timeout_s"), 1),
     ):
         if not _is_int(value) or value < minimum:
             p.append(f"{key} must be an integer >= {minimum}")
     if cfg.get("dashboard", {}).get("host") not in ("127.0.0.1", "localhost", "::1"):
         p.append("dashboard.host must be a loopback address (NFR-1)")
+    if cfg.get("dashboard", {}).get("browser") not in BROWSERS:
+        p.append(f"dashboard.browser must be one of {', '.join(BROWSERS)}")
     return p

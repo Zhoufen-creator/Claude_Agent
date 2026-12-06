@@ -103,6 +103,10 @@ host = "127.0.0.1"
 port = 8765
 poll_ms = 2000
 activity_limit = 200
+browser = "edge"                      # `harness up` opens the dashboard in: edge | default | none
+active_window_s = 300                 # all-projects page marks a project active if it recorded an event this recently
+start_timeout_s = 15                  # `harness up` waits this long for a background dashboard to answer
+start_poll_s = 0.25
 
 [recording]
 max_payload_chars = 4000

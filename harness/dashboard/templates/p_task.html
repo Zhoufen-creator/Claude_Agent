@@ -1,61 +1,61 @@
+{% from "_macros.html" import col_class %}
 {% set t = d.task %}{% set c = d.card %}
-<p><a href="/tasks">← Tasks</a></p>
-<h2>{{ t.task_id }} · {{ t.title }} <span class="badge s-{{ t.effective_status }}">{{ t.effective_status }}</span></h2>
-<div class="card">
-  <div class="small muted">agent {{ t.agent }} · attempt {{ t.attempt }} · review {{ c.review or 'auto' }}{% if c.depends_on %} · depends on {{ c.depends_on | join(', ') }}{% endif %}</div>
-  <p>{{ c.description }}</p>
-  <strong class="small">Acceptance criteria</strong>
-  <ol start="0">{% for a in c.acceptance_criteria %}<li>{{ a }}</li>{% endfor %}</ol>
-  {% if c.checks %}<div class="small"><strong>Checks:</strong> <code>{{ c.checks | join('</code>, <code>') | safe }}</code></div>{% endif %}
-  {% if c.files %}<div class="small"><strong>Files:</strong> {{ c.files | join(', ') }}</div>{% endif %}
+<p class="small"><a href="{{ base }}">← Board</a></p>
+<div class="small muted"><code>{{ t.task_id }}</code></div>
+<h1>{{ t.title }}</h1>
+<div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 16px">
+  <span class="chip c-{{ col_class(t.effective_status) }}">{{ d.status_label }}</span>
+  <span class="chip">{{ t.agent }}</span>
+  <span class="chip">attempt {{ t.attempt }}/{{ d.max_attempts }}</span>
+  {% if c.review %}<span class="chip">review: {{ c.review }}</span>{% endif %}
 </div>
 
-<h2>Routing decisions</h2>
-{% if d.decisions %}
-<table>
-<tr><th>Time</th><th>Role</th><th class="num">Attempt</th><th>Source</th><th>Signals</th><th>Computed</th><th>Final</th><th>Review</th><th>Override</th><th>Used</th></tr>
-{% for x in d.decisions %}
-{% set sig = x.jev.signals if x.jev and x.jev.signals else none %}
-<tr>
-  <td class="small">{{ x.ts | local }}</td><td>{{ x.role }}</td><td class="num">{{ x.attempt }}</td>
-  <td class="{{ 'warn' if x.source in ('fallback','refine') else '' }}">{{ x.source }}</td>
-  <td class="small">{% if sig %}complexity {{ '%.2f'|format(sig.complexity) }} (conf {{ '%.2f'|format(sig.complexity_confidence) }})<br>risk {{ '%.2f'|format(sig.risk) }} · well_specified {{ '%.2f'|format(sig.well_specified) }}{% if x.jev_latency_ms %}<br>{{ x.jev_latency_ms }} ms{% endif %}{% elif x.jev and x.jev.error %}<span class="warn">Jev {{ x.jev.error }}: {{ x.jev.message }}</span>{% else %}-{% endif %}</td>
-  <td>{{ x.computed_model }} / {{ x.computed_effort }}</td>
-  <td><strong>{{ x.final_model }} / {{ x.final_effort }}</strong></td>
-  <td>{{ 'yes' if x.review_required else 'no' }}</td>
-  <td class="small">{{ x.override_reason or '' }}</td>
-  <td class="small">{{ x.consumed_at | local if x.consumed_at else '-' }}</td>
-</tr>
-{% if x.jev and x.jev.answers %}<tr><td></td><td colspan="9"><details><summary class="small muted">Jev answers (probabilities)</summary><pre>{{ x.jev.answers | tojson(indent=2) }}</pre></details></td></tr>{% endif %}
-{% endfor %}
-</table>
-{% else %}<p class="muted">Not routed yet.</p>{% endif %}
+<div class="detail">
+  <div>
+    <div class="panel">
+      <p style="margin-top:0">{{ c.description }}</p>
+      <h2 style="margin-top:16px">Acceptance criteria</h2>
+      <ul class="criteria">
+      {% for a in d.criteria %}
+        <li>{% if a.review %}<span class="mark {{ 'ok' if a.review.passed else 'bad' }}">{{ '✓' if a.review.passed else '✗' }}</span>{% else %}<span class="mark muted">○</span>{% endif %}
+          <div>{{ a.text }}{% if a.review and a.review.details.evidence %}<div class="small muted">{{ a.review.details.evidence }}</div>{% endif %}</div></li>
+      {% endfor %}
+      </ul>
+    </div>
 
-<h2>Runs</h2>
-{% for r in d.runs %}
-<div class="card" style="margin-bottom:10px">
-  <div><strong>{{ r.role }}</strong> · attempt {{ r.attempt }} · {{ r.agent_type }} · {{ r.model }}/{{ r.effort }} · <span class="badge">{{ r.outcome }}</span>
-    <span class="muted small">agent {{ r.agent_id or '?' }} ({{ r.correlation or 'not yet correlated' }}) · fix rounds {{ r.fix_rounds }}</span></div>
-  <div class="small muted">{{ r.started_at | local }} → {{ r.ended_at | local if r.ended_at else 'running' }} ·
-    tokens in {{ r.input_tokens or 0 }} / out {{ r.output_tokens or 0 }} / cache read {{ r.cache_read_tokens or 0 }} / cache write {{ r.cache_write_tokens or 0 }}</div>
-  {% if r.checks %}
-  <table style="margin-top:8px"><tr><th>Check</th><th>Result</th><th>Output (trimmed)</th></tr>
-  {% for e in r.checks %}<tr><td><code>{{ e.name }}</code></td><td class="{{ 'ok' if e.passed else 'err' }}">{{ e.details.status or ('passed' if e.passed else 'failed') }}</td><td>{% if e.details.output %}<pre>{{ e.details.output }}</pre>{% endif %}</td></tr>{% endfor %}
-  </table>
-  {% endif %}
-  {% if r.review %}
-  <table style="margin-top:8px"><tr><th>Review</th><th>Met</th><th>Evidence</th></tr>
-  {% for e in r.review %}{% if e.name != 'verdict' %}<tr><td>{{ e.details.criterion }}</td><td class="{{ 'ok' if e.passed else 'err' }}">{{ 'yes' if e.passed else 'no' }}</td><td class="small">{{ e.details.evidence }}</td></tr>
-  {% else %}<tr><td><strong>Verdict</strong></td><td class="{{ 'ok' if e.passed else 'err' }}"><strong>{{ 'pass' if e.passed else 'fail' }}</strong></td><td class="small">{{ e.details.notes or '' }}</td></tr>{% endif %}{% endfor %}
-  </table>
-  {% endif %}
+    <h2>Attempts</h2>
+    {% for a in d.attempts %}
+    <div class="attempt {{ 'current' if a.n == t.attempt else '' }}">
+      <strong>Attempt {{ a.n }}</strong>
+      <ul class="steps">
+        {% if a.route %}<li><span class="when">{{ a.route.ts | when }}</span>Assigned to <strong>{{ a.route.final_model }} · {{ a.route.final_effort }} effort</strong>
+          <span class="small muted">{% if a.route.source == 'jev' %}(chosen from the task's complexity and risk{% if a.route.jev and a.route.jev.signals %}: complexity {{ '%.2f'|format(a.route.jev.signals.complexity) }}, risk {{ '%.2f'|format(a.route.jev.signals.risk) }}{% endif %}){% elif a.route.source == 'fallback' %}(default rule for {{ t.agent }}){% else %}({{ a.route.source }}){% endif %}{% if a.route.override_reason %} · raised by the orchestrator: {{ a.route.override_reason }}{% endif %}</span></li>{% endif %}
+        {% if a.work %}{% set r = a.work %}
+        <li><span class="when">{{ r.started_at | when }}</span>{{ r.agent_type or 'worker' }} {{ 'finished' if r.ended_at else 'working…' }}
+          <span class="small muted">{% if r.duration_s is not none %}· {{ (r.duration_s / 60) | round(1) }} min {% endif %}{% if r.tokens %}· {{ '{:,}'.format(r.tokens) }} tokens {% endif %}{% if r.fix_rounds %}· {{ r.fix_rounds }} fix round{{ 's' if r.fix_rounds > 1 }}{% endif %}</span></li>
+        {% if r.checks %}<li><span class="when">checks</span>{% for e in r.checks %}<span class="{{ 'ok' if e.passed else 'bad' }}">{{ '✓' if e.passed else '✗' }} {{ e.name }}</span>{{ ' · ' if not loop.last }}{% endfor %}
+          {% for e in r.checks %}{% if not e.passed and e.details.output %}<pre>{{ e.details.output }}</pre>{% endif %}{% endfor %}</li>{% endif %}
+        {% endif %}
+        {% if a.review %}{% set v = a.review.review | selectattr('name', 'equalto', 'verdict') | list %}
+        <li><span class="when">{{ a.review.started_at | when }}</span>Reviewed by {{ a.review.model }}:
+          {% if v %}<strong class="{{ 'ok' if v[0].passed else 'bad' }}">{{ '✓ pass' if v[0].passed else '✗ fail' }}</strong>{% if v[0].details.notes %} <span class="small muted">{{ v[0].details.notes }}</span>{% endif %}{% else %}<span class="muted">in progress</span>{% endif %}</li>
+        {% endif %}
+        {% if a.decision %}<li><span class="when">{{ a.decision.ts | when }}</span>Orchestrator: <strong>{{ a.decision.action }}</strong> — {{ a.decision.reason }}</li>{% endif %}
+      </ul>
+      {% if a.report %}<div class="panel" style="margin-top:8px"><div class="small muted">Worker's report</div><div class="report">{{ a.report | report }}</div></div>{% endif %}
+    </div>
+    {% else %}<p class="muted">Not started yet.</p>{% endfor %}
+  </div>
+
+  <aside class="panel">
+    <dl class="kv">
+      <dt>Status</dt><dd>{{ d.status_label }}</dd>
+      <dt>Done by</dt><dd>{{ t.agent }}</dd>
+      <dt>Depends on</dt><dd>{% for x in c.depends_on or [] %}<a href="{{ base }}/tasks/{{ x }}">{{ x }}</a>{{ ', ' if not loop.last }}{% else %}nothing{% endfor %}</dd>
+      <dt>Files</dt><dd class="small">{{ (c.files or []) | join(', ') or '-' }}</dd>
+      {% if c.checks %}<dt>Checks</dt><dd class="small">{% for x in c.checks %}<code>{{ x }}</code> {% endfor %}</dd>{% endif %}
+      <dt>Updated</dt><dd>{{ t.updated_at | when }}</dd>
+    </dl>
+  </aside>
 </div>
-{% else %}<p class="muted">No runs yet.</p>{% endfor %}
-
-<h2>Orchestrator decisions</h2>
-{% if d.orch %}
-<table><tr><th>Time</th><th class="num">Attempt</th><th>Action</th><th>Reason</th><th>Notes</th></tr>
-{% for x in d.orch %}<tr><td class="small">{{ x.ts | local }}</td><td class="num">{{ x.attempt }}</td><td>{{ x.action }}</td><td>{{ x.reason }}</td><td class="small">{{ x.notes or '' }}</td></tr>{% endfor %}
-</table>
-{% else %}<p class="muted">None yet.</p>{% endif %}
-<p class="muted small">Updated {{ now }}</p>
+<div class="updated">Updated {{ now }}</div>

@@ -220,6 +220,10 @@ def init_project(target: Path) -> list[str]:
     cfg = config.load(target)
     db.connect(target, cfg).close()
     msgs.append("initialised .harness/harness.db")
+    from . import registry
+
+    if registry.try_register(target, cfg) is not None:
+        msgs.append("registered in the all-projects dashboard")
     return msgs
 
 
@@ -264,11 +268,64 @@ def cmd_mcp(args: argparse.Namespace) -> int:
 
 
 def cmd_dashboard(args: argparse.Namespace) -> int:
+    from . import registry
     from .dashboard.app import serve
 
     root = _root(args)
     cfg = config.load(root)
-    serve(root, cfg, port=args.port)
+    if args.port:
+        cfg["dashboard"]["port"] = args.port
+    if not args.foreground:
+        from .launcher import open_dashboard
+
+        return open_dashboard(root, cfg, browser=not args.no_browser)
+    if (root / config.CONFIG_NAME).is_file():
+        registry.try_register(root, cfg)
+    serve(cfg)
+    return 0
+
+
+def cmd_up(args: argparse.Namespace) -> int:
+    from .launcher import up
+
+    return up(_root(args), init=init_project, claude=not args.no_claude, browser=not args.no_browser)
+
+
+def cmd_down(args: argparse.Namespace) -> int:
+    from .launcher import down
+
+    return down(config.load(_root(args)))
+
+
+def cmd_projects(args: argparse.Namespace) -> int:
+    from . import registry
+
+    cfg = config.load(_root(args))
+    action = args.action or "list"
+    if action == "add":
+        target = Path(args.ref or ".").resolve()
+        if not (target / config.CONFIG_NAME).is_file():
+            print(f"{target} has no harness.toml; run harness init there first", file=sys.stderr)
+            return 1
+        print(f"registered #{registry.register(target, cfg)} {target}")
+        return 0
+    if action == "remove":
+        if not args.ref:
+            print("usage: harness projects remove <id|path>", file=sys.stderr)
+            return 1
+        hit = registry.find(args.ref, cfg)
+        if hit is None:
+            print(f"no registered project matches {args.ref}", file=sys.stderr)
+            return 1
+        registry.remove(hit["id"], cfg)
+        print(f"removed #{hit['id']} {hit['root']} from the list (its files are untouched)")
+        return 0
+    items = registry.projects(cfg)
+    if not items:
+        print(f"no projects registered ({registry.path()})")
+    for it in items:
+        missing = "" if Path(it["root"]).is_dir() else "  [folder not found]"
+        print(f"#{it['id']:<3} {it['name']:<24} {it['root']}{missing}")
     return 0
 
 
@@ -288,8 +345,22 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("statusline", help="status line command").set_defaults(fn=cmd_statusline)
     sub.add_parser("mcp", help="run the MCP server on stdio").set_defaults(fn=cmd_mcp)
 
-    db_ = sub.add_parser("dashboard", help="serve the local dashboard")
+    u = sub.add_parser("up", help="init if needed, doctor, dashboard in the browser, then the orchestrator")
+    u.add_argument("--no-claude", action="store_true", help="stop after opening the dashboard")
+    u.add_argument("--no-browser", action="store_true", help="do not open a browser")
+    u.set_defaults(fn=cmd_up)
+
+    sub.add_parser("down", help="stop the background dashboard").set_defaults(fn=cmd_down)
+
+    pj = sub.add_parser("projects", help="list, add or remove projects shown on the all-projects dashboard")
+    pj.add_argument("action", nargs="?", choices=["list", "add", "remove"])
+    pj.add_argument("ref", nargs="?", help="add: project path (default .); remove: id or path")
+    pj.set_defaults(fn=cmd_projects)
+
+    db_ = sub.add_parser("dashboard", help="open the all-projects dashboard (starts it in the background if needed)")
     db_.add_argument("--port", type=int)
+    db_.add_argument("--no-browser", action="store_true", help="start it but do not open a browser")
+    db_.add_argument("--foreground", action="store_true", help="serve in this terminal instead (Ctrl+C stops)")
     db_.set_defaults(fn=cmd_dashboard)
 
     s = sub.add_parser("status", help="plan progress")

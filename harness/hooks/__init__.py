@@ -87,7 +87,7 @@ def run(name: str, stdin: Any = None, stdout: Any = None) -> int:
             elif name == "session-start":
                 from .session_start import handle as session
 
-                text = session(conn, cfg, payload)
+                text = session(conn, cfg, payload, root)
                 if text:
                     stdout.write(text)
             else:

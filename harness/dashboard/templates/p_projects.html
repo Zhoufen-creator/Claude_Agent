@@ -1,0 +1,36 @@
+{% from "_macros.html" import segbar, usage_tiles %}
+<h1>Projects</h1>
+<p class="muted" style="margin-top:0">{{ items | length }} project{{ 's' if items | length != 1 }} · {{ items | selectattr('summary') | selectattr('summary.state', 'equalto', 'running') | list | length }} working now</p>
+<div class="tiles">{{ usage_tiles(usage, none, none) }}</div>
+
+{% if not items %}
+<div class="panel"><p class="muted" style="margin:0">No projects yet. Run <code>harness up</code> inside a project folder and it will show up here.</p></div>
+{% else %}
+<div class="projects">
+{% for p in items %}{% set s = p.summary %}
+<a class="proj" href="/projects/{{ p.id }}" title="{{ p.root }}">
+  <div class="top">
+    <span class="name">{{ p.name }}</span>
+    {% if s %}
+    {% set cls = {'running': 'c-progress', 'awaiting approval': 'c-awaiting', 'done': 'c-done', 'active': 'c-ready', 'idle': 'c-idle'}[s.state] %}
+    <span class="chip {{ cls }}">{{ 'working' if s.state == 'running' else s.state }}</span>
+    {% else %}<span class="chip">not started</span>{% endif %}
+  </div>
+  {% if s %}
+  <div class="goal">{{ s.plan.goal if s.plan else 'No plan yet' }}</div>
+  {% if s.total %}{{ segbar(s.segments, true) }}{% else %}<div class="segbar thin"><span class="seg-waiting" style="flex:1"></span></div>{% endif %}
+  <div class="facts">
+    {% if s.total %}<span><b>{{ s.done }}/{{ s.total }}</b> done</span>{% elif s.plan and s.proposed %}<span><b>{{ s.proposed }}</b> tasks proposed</span>{% endif %}
+    {% if s.running %}<span><b>{{ s.running }}</b> working</span>{% endif %}
+    {% if s.attention %}<span class="bad"><b class="bad">{{ s.attention }}</b> need attention</span>{% endif %}
+    {% if s.error %}<span class="bad">{{ s.error }} error{{ 's' if s.error > 1 }}</span>{% endif %}
+    <span>last activity {{ s.last_event | when }}</span>
+  </div>
+  {% else %}
+  <div class="goal">{{ 'Folder was moved or deleted' if p.problem == 'folder not found' else ('Settings file has an error' if p.problem.startswith('harness.toml') else 'Nothing recorded yet') }}</div>
+  {% endif %}
+</a>
+{% endfor %}
+</div>
+{% endif %}
+<div class="updated">Updated {{ now }}</div>
