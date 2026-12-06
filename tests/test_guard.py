@@ -9,7 +9,8 @@ import pytest
 
 from harness import db, service
 from harness import plan as planmod
-from harness.hooks.guard_agent import evaluate, parse_header
+from harness.hooks.guard_agent import evaluate
+from harness.hooks.header import parse_header
 from tests.conftest import agent_payload, card, load_payload, make_plan, submit_and_approve
 
 

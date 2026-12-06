@@ -26,7 +26,7 @@ def _alert_denied(conn: Any, payload: dict[str, Any], out: dict[str, Any]) -> No
     """Denied dispatches are dashboard alerts (FR-DASH-1). Best effort: never turns a deny into an error."""
     try:
         from .. import db
-        from .guard_agent import parse_header
+        from .header import parse_header
 
         ti = payload.get("tool_input") or {}
         task_id, _ = parse_header(ti.get("prompt") or "")

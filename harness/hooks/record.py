@@ -9,7 +9,7 @@ from typing import Any
 from .. import db
 from ..redact import redact_obj
 from .correlate import claim_by_tool_use
-from .guard_agent import parse_header
+from .header import parse_header
 
 DROP_KEYS = ("env", "environment")
 

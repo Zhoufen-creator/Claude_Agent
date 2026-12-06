@@ -7,7 +7,6 @@ No network calls; one SQLite transaction.
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -15,23 +14,7 @@ from typing import Any
 from .. import db, status
 from .. import plan as planmod
 from .. import platform as plat
-
-HEADER_TASK = re.compile(r"^TASK_ID:\s*(T-\d{3})\s*$")
-HEADER_ROLE = re.compile(r"^ROLE:\s*(work|review)\s*$")
-HEADER_FORMAT = "TASK_ID: T-xxx\nROLE: work|review\nATTEMPT: n"
-
-
-def parse_header(prompt: str) -> tuple[str | None, str | None]:
-    """TASK_ID and ROLE must be the first two non-empty lines of the prompt."""
-    lines = [ln.strip() for ln in (prompt or "").splitlines() if ln.strip()]
-    task = role = None
-    if lines:
-        m = HEADER_TASK.match(lines[0])
-        task = m.group(1) if m else None
-    if len(lines) > 1:
-        m = HEADER_ROLE.match(lines[1])
-        role = m.group(1) if m else None
-    return task, role
+from .header import HEADER_FORMAT, parse_header
 
 
 def deny(reason: str) -> dict[str, Any]:
