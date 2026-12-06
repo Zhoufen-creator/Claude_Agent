@@ -202,6 +202,50 @@ def test_heuristic_correlation(project: Path, cfg, conn) -> None:  # type: ignor
     assert run and run["correlation"] == "heuristic"
 
 
+def _work_run(conn) -> dict[str, Any]:  # type: ignore[no-untyped-def]
+    run = db.one(conn, "SELECT * FROM runs WHERE task_id='T-001' AND role='work'")
+    assert run
+    return run
+
+
+def test_single_open_run_claim_is_heuristic_until_header_verified(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
+    """SubagentStart claims the only open run without seeing a header: heuristic. SubagentStop reads the matching
+    TASK_ID/ROLE header from the subagent's transcript: upgraded to exact."""
+    submit_and_approve(conn, project, cfg, make_plan(card("T-001")))
+    d = service.route_task(conn, project, cfg, "T-001", "work")
+    tr = dispatch(project, "T-001", "work", "agent-s1", d)  # no PostToolUse: background-style dispatch
+    run = _work_run(conn)
+    assert run["agent_id"] == "agent-s1" and run["correlation"] == "heuristic"
+    stop(project, "agent-s1", "implementer", tr)
+    assert _work_run(conn)["correlation"] == "exact"
+
+
+def test_single_open_run_claim_stays_heuristic_without_matching_header(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
+    submit_and_approve(conn, project, cfg, make_plan(card("T-001"), card("T-002")))
+    d = service.route_task(conn, project, cfg, "T-001", "work")
+    tr = dispatch(project, "T-001", "work", "agent-s2", d)
+    # the transcript's header names another task, so the claim cannot be verified
+    write_transcript(tr, "TASK_ID: T-002\nROLE: work\nATTEMPT: 1", [("msg_1", USAGE)])
+    stop(project, "agent-s2", "implementer", tr)
+    assert _work_run(conn)["correlation"] == "heuristic"
+    # and a transcript without any header
+    write_transcript(tr, "please do the task", [("msg_1", USAGE)])
+    stop(project, "agent-s2", "implementer", tr)
+    assert _work_run(conn)["correlation"] == "heuristic"
+
+
+def test_header_match_without_prior_claim_is_exact(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
+    submit_and_approve(conn, project, cfg, make_plan(card("T-001")))
+    d = service.route_task(conn, project, cfg, "T-001", "work")
+    pre = agent_payload("TASK_ID: T-001\nROLE: work\nATTEMPT: 1", model=d["model"], effort=d["effort"], cwd=str(project))
+    assert run_hook("guard-agent", pre) is None  # no SubagentStart claim
+    tr = write_transcript(project / "_t" / "agent-x.jsonl", "TASK_ID: T-001\nROLE: work\nATTEMPT: 1", [("m", USAGE)])
+    with db.tx(conn):
+        run = correlate.find_run(conn, {"agent_id": "agent-x", "agent_type": "implementer",
+                                        "agent_transcript_path": str(tr)})
+    assert run and run["correlation"] == "exact"
+
+
 def test_session_start_compact_digest(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
     submit_and_approve(conn, project, cfg, make_plan(card("T-001")))
     p = load_payload("session_start")
