@@ -12,3 +12,9 @@ dist/
 .env.*
 .claude/settings.local.json
 *.harness-suggested
+
+# notes and specs for Claude / agents: kept local, not published
+CLAUDE.md
+AGENTS.md
+docs/
+reports/
