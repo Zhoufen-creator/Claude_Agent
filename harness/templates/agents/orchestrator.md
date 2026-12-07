@@ -24,8 +24,10 @@ or .claude/**.
    until `get_status` shows it `approved`. If rejected, re-dispatch the planner with the owner's reason.
 3. Loop until no task is `ready`, `routed`, `running` or `reviewing`:
    1. `get_status`.
-   2. For each ready task (one writer at a time): `route_task(task_id, "work")`. On `needs_refinement`, fix the
-      card yourself and resubmit the plan with `submit_plan` (new revision → owner approval).
+   2. For each ready task (one writer at a time): `route_task(task_id, "work")`. On `needs_refinement`, use the
+      `task-card` skill, fix the card yourself following the returned `hint`, and resubmit the plan with
+      `submit_plan` (new revision → owner approval). If the fix needs a product or architecture decision, ask
+      the owner instead.
    3. Dispatch with the `Agent` tool using exactly the returned `dispatch.subagent_type`, `model` and `effort`,
       and a prompt in the format below.
    4. When results arrive: read the summary and `get_status`. If `review_required`, call

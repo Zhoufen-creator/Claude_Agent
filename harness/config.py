@@ -25,7 +25,7 @@ class ConfigError(Exception):
 
 
 def template_text(name: str) -> str:
-    return resources.files("harness").joinpath("templates", name).read_text(encoding="utf-8")
+    return resources.files("harness").joinpath("templates", *name.split("/")).read_text(encoding="utf-8")
 
 
 def defaults() -> Config:

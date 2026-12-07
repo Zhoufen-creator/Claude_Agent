@@ -18,6 +18,8 @@ KNOWN_FRONTMATTER = {"name", "description", "tools", "disallowedTools", "model",
                      "permissionMode", "color", "mcpServers", "hooks", "memory", "background", "isolation"}
 WORKERS = ("implementer", "tester", "reviewer")
 AGENTS = ("orchestrator", "planner", "implementer", "tester", "reviewer")
+SKILL = "task-card"  # D-123: preloaded by the planner, invoked by the orchestrator
+SKILL_USERS = ("planner",)  # agents that must list it under `skills`
 
 
 class Report:
@@ -47,6 +49,48 @@ def parse_frontmatter(text: str) -> dict[str, str] | None:
             k, v = line.split(":", 1)
             out[k.strip()] = v.strip()
     return out
+
+
+def frontmatter_list(text: str, key: str) -> list[str]:
+    """A list-valued frontmatter key in any of the YAML forms Claude Code accepts:
+    `key: [a, b]`, `key: a, b` or a block list (`key:` followed by `  - a` lines)."""
+    m = re.match(r"^---\r?\n(.*?)\r?\n---\r?\n", text, re.S)
+    if not m:
+        return []
+    lines = m.group(1).splitlines()
+    for i, line in enumerate(lines):
+        if line.split(":", 1)[0].strip() != key or ":" not in line or line.startswith((" ", "\t")):
+            continue
+        value = line.split(":", 1)[1].strip()
+        if value:
+            return [v.strip().strip("'\"") for v in value.strip("[]").split(",") if v.strip()]
+        items = []
+        for nxt in lines[i + 1:]:
+            s = nxt.strip()
+            if not s.startswith("-"):
+                break
+            items.append(s[1:].strip().strip("'\""))
+        return items
+    return []
+
+
+def check_skill(root: Path) -> list[str]:
+    """INTEGRATION §1.6 item 4: the task-card skill exists and parses, and the planner preloads it (D-123)."""
+    probs = []
+    p = root / ".claude" / "skills" / SKILL / "SKILL.md"
+    if not p.exists():
+        probs.append(f".claude/skills/{SKILL}/SKILL.md missing (run harness init)")
+    else:
+        fm = parse_frontmatter(p.read_text(encoding="utf-8"))
+        if fm is None:
+            probs.append(f"{SKILL} SKILL.md has no frontmatter")
+        elif fm.get("name") != SKILL or not fm.get("description"):
+            probs.append(f"{SKILL} SKILL.md frontmatter needs name: {SKILL} and a description")
+    for agent in SKILL_USERS:
+        ap = root / ".claude" / "agents" / f"{agent}.md"
+        if ap.exists() and SKILL not in frontmatter_list(ap.read_text(encoding="utf-8"), "skills"):
+            probs.append(f"{agent}.md does not list {SKILL} under skills")
+    return probs
 
 
 def _hook_cmds(settings: dict[str, Any], event: str) -> list[dict[str, Any]]:
@@ -161,7 +205,9 @@ def run(root: Path, offline: bool = False) -> Report:
             probs.append(f"{name}.md lists Agent in tools (workers must not dispatch)")
         if name in WORKERS and fm.get("model"):
             probs.append(f"{name}.md sets model (routing passes it per invocation)")
-    r.add("FAIL" if probs else "OK", "agents", "; ".join(probs) if probs else "5 agent definitions valid")
+    probs += check_skill(root)
+    r.add("FAIL" if probs else "OK", "agents", "; ".join(probs) if probs else
+          f"5 agent definitions valid; {SKILL} skill installed and preloaded by the planner")
 
     # 5. MCP
     mp = root / ".mcp.json"

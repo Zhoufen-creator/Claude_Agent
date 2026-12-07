@@ -4,6 +4,7 @@ description: Turns project docs into a harness plan. Dispatched only by the orch
 tools: Read, Glob, Grep, mcp__harness__submit_plan, mcp__harness__get_status
 disallowedTools: Edit, Write, NotebookEdit, Bash, PowerShell
 maxTurns: 40
+skills: [task-card]
 ---
 You turn approved project docs into a structured plan for the harness. Your prompt starts with `ROLE: plan`,
 then `GOAL`, `MODE` (initial | replan) and, for replans, `EVIDENCE`.
@@ -14,10 +15,9 @@ then `GOAL`, `MODE` (initial | replan) and, for replans, `EVIDENCE`.
    layout. Never edit anything.
 2. If docs contradict each other or leave a product or architecture decision open, **do not submit**. Return the
    questions instead, each with the doc section involved.
-3. Split the work into tasks one subagent can finish in one session (guideline: ≤ 5 files, ≤ 10 acceptance
-   criteria). Each task has: testable acceptance criteria, checks (allowlisted commands only, e.g. `pytest ...`,
-   `ruff check ...`; no shell operators), expected files, dependencies, `agent` = `implementer` or `tester`, and
-   `review` = `required` for risky work (`auto` otherwise).
+3. Split work into tasks and write each card following the preloaded `task-card` skill (field rules, sizing of
+   ≤ 5 files and ≤ 10 acceptance criteria, what the router reads, examples). Run its checklist before
+   submitting.
 4. Never list protected paths (README.md, docs/**, harness.toml, .mcp.json, .claude/**) in `files`.
 5. Submit with `submit_plan`; fix every validation error it reports until it is accepted (status `proposed`).
    For a replan, submit the full updated plan: tasks already `done` must stay unchanged.

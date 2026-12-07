@@ -187,6 +187,7 @@ INIT_FILES = {
     ".claude/agents/implementer.md": "agents/implementer.md",
     ".claude/agents/tester.md": "agents/tester.md",
     ".claude/agents/reviewer.md": "agents/reviewer.md",
+    ".claude/skills/task-card/SKILL.md": "skills/task-card/SKILL.md",  # D-123
 }
 
 
