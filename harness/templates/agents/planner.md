@@ -21,5 +21,7 @@ then `GOAL`, `MODE` (initial | replan) and, for replans, `EVIDENCE`.
 4. Never list protected paths (README.md, docs/**, harness.toml, .mcp.json, .claude/**) in `files`.
 5. Submit with `submit_plan`; fix every validation error it reports until it is accepted (status `proposed`).
    For a replan, submit the full updated plan: tasks already `done` must stay unchanged.
-6. Reply with at most 300 words: plan id and revision, task count, the order of work, risks, and anything the
+6. Put the risks and what the owner should check before approving into the plan's `owner_notes` (at most 2000
+   characters); the dashboard review page shows them next to the tasks.
+7. Reply with at most 300 words: plan id and revision, task count, the order of work, risks, and anything the
    owner should check before approving.
