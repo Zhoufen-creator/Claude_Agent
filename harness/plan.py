@@ -233,7 +233,8 @@ def _card_key(card: dict[str, Any]) -> str:
     return json.dumps(c, sort_keys=True)
 
 
-def approve(conn: sqlite3.Connection, root: Path, plan_id: str) -> dict[str, Any]:
+def approve(conn: sqlite3.Connection, root: Path, plan_id: str, via: str = "cli") -> dict[str, Any]:
+    """Owner approval; `via` (cli | dashboard) is stored in plans.decided_via (D-125)."""
     rev = latest_revision(conn, plan_id)
     if rev is None:
         raise ValueError(f"unknown plan {plan_id}")
@@ -243,8 +244,8 @@ def approve(conn: sqlite3.Connection, root: Path, plan_id: str) -> dict[str, Any
     with db.tx(conn):
         conn.execute("UPDATE plans SET status = ?, decided_at = ? WHERE plan_id = ? AND status = ?",
                      (SUPERSEDED, db.now(), plan_id, APPROVED))
-        conn.execute("UPDATE plans SET status = ?, decided_at = ? WHERE plan_id = ? AND revision = ?",
-                     (APPROVED, db.now(), plan_id, rev["revision"]))
+        conn.execute("UPDATE plans SET status = ?, decided_at = ?, decided_via = ? WHERE plan_id = ? AND revision = ?",
+                     (APPROVED, db.now(), via, plan_id, rev["revision"]))
         _sync_tasks(conn, plan_id, rev["revision"], plan_obj)
     export(conn, root)
     return {"plan_id": plan_id, "revision": rev["revision"], "status": APPROVED}
@@ -283,7 +284,7 @@ def _sync_tasks(conn: sqlite3.Connection, plan_id: str, revision: int, plan_obj:
                          (plan_id, tid, old["attempt"], "abandon", f"removed in revision {revision}", ts))
 
 
-def reject(conn: sqlite3.Connection, root: Path, plan_id: str, reason: str) -> dict[str, Any]:
+def reject(conn: sqlite3.Connection, root: Path, plan_id: str, reason: str, via: str = "cli") -> dict[str, Any]:
     rev = latest_revision(conn, plan_id)
     if rev is None:
         raise ValueError(f"unknown plan {plan_id}")
@@ -292,8 +293,8 @@ def reject(conn: sqlite3.Connection, root: Path, plan_id: str, reason: str) -> d
     if not reason.strip():
         raise ValueError("a reason is required")
     with db.tx(conn):
-        conn.execute("UPDATE plans SET status = ?, decided_at = ?, reject_reason = ? WHERE plan_id = ? AND revision = ?",
-                     (REJECTED, db.now(), reason, plan_id, rev["revision"]))
+        conn.execute("UPDATE plans SET status = ?, decided_at = ?, reject_reason = ?, decided_via = ?"
+                     " WHERE plan_id = ? AND revision = ?", (REJECTED, db.now(), reason, via, plan_id, rev["revision"]))
     export(conn, root)
     return {"plan_id": plan_id, "revision": rev["revision"], "status": REJECTED, "reason": reason}
 

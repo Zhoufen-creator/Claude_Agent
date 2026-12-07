@@ -8,7 +8,7 @@
   <ol class="steps-guide">
     <li>In this project folder run <code>harness up</code>; it opens Claude Code as the orchestrator.</li>
     <li>Ask it to plan from the docs. Opus reads them and proposes the task list, which shows up here.</li>
-    <li>Approve the plan (<code>harness plan approve &lt;id&gt;</code>); the tasks then move across the board as they are worked on.</li>
+    <li>Approve the plan on the Approval page (owner PIN) or with <code>harness plan approve &lt;id&gt;</code>; the tasks then move across the board as they are worked on.</li>
   </ol>
 </div>
 <div class="tiles">
@@ -37,8 +37,8 @@
     <div>{% if p.status == 'approved' %}<span class="chip c-done">approved</span>{% elif p.status == 'proposed' %}<span class="chip c-awaiting">waiting for your approval</span>{% else %}<span class="chip c-attention">{{ p.status }}</span>{% endif %}</div>
   </div>
   {% if p.status == 'proposed' %}
-  <div class="callout">The planner proposed {{ p.proposed | length }} tasks. Review them below, then approve in the project folder:
-    <code>harness plan show</code> · <code>harness plan approve {{ p.plan_id }}</code></div>
+  <div class="callout">The planner proposed {{ p.proposed | length }} tasks. <a href="{{ base }}/approval"><strong>Review and approve them</strong></a>
+    with your owner PIN, or in the project folder: <code>harness plan show</code> · <code>harness plan approve {{ p.plan_id }}</code></div>
   {% elif p.status == 'rejected' %}
   <div class="callout err">Rejected: {{ p.reject_reason }}</div>
   {% endif %}

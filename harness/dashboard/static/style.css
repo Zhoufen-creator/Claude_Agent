@@ -149,3 +149,21 @@ pre { white-space: pre-wrap; background: var(--page); border: 1px solid var(--li
 .k-warn { color: var(--warn-text); } .k-error { color: var(--critical); } .k-end { color: var(--good-text); }
 .steps-guide { margin: 8px 0 0; padding-left: 20px; color: var(--ink-2); }
 .steps-guide li { margin: 4px 0; }
+
+/* approval page (D-125) */
+main > .panel + .panel { margin-top: 14px; }
+.callout.ok { border-color: var(--accent); }
+.callout.refused, p.refused { color: var(--critical); }
+pre.diff { font: 12px/1.5 Consolas, ui-monospace, monospace; white-space: pre-wrap; margin: 0; }
+table.approval-tasks { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.approval-tasks th, table.approval-tasks td { text-align: left; vertical-align: top; padding: 6px 8px; border-top: 1px solid var(--line); }
+table.approval-tasks ol { margin: 0; padding-left: 18px; }
+.mono { font-family: Consolas, ui-monospace, monospace; font-size: 12px; }
+.approval-form { display: grid; gap: 10px; max-width: 420px; }
+.approval-form label { display: grid; gap: 4px; font-size: 13px; }
+.approval-form input, .approval-form textarea { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.approval-form .actions { display: flex; gap: 8px; }
+.btn { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.panel > h1:first-child, .panel > h2:first-child { margin-top: 0; }
+.login-panel { max-width: 460px; }

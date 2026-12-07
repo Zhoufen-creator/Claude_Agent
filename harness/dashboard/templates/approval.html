@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block main %}
+{% if message %}<div class="callout {{ 'ok' if ok else 'refused' }}" role="status">{{ message }}</div>{% endif %}
+{% if not d %}
+<div class="panel"><h1>Nothing to approve</h1>
+  <p class="muted">No plan revision is waiting for approval in this project. When the planner proposes one, it shows up here.</p>
+  <p><a href="{{ base }}">Back to the board</a></p></div>
+{% else %}
+<div class="panel">
+  <div class="small muted">Plan {{ d.plan_id }} · revision {{ d.revision }} · proposed {{ d.created_at | when }}</div>
+  <h1>{{ d.goal }}</h1>
+  <div class="meta"><span>From docs: {{ d.source_docs | join(', ') or '-' }}</span>
+    {% if d.milestone %}<span>Milestone: {{ d.milestone }}</span>{% endif %}
+    <span>{{ d.tasks | length }} tasks</span></div>
+</div>
+
+<div class="panel">
+  <h2>Changes {% if d.approved_revision %}against approved revision {{ d.approved_revision }}{% endif %}</h2>
+  <pre class="diff">{% for line in d.diff %}{{ line }}
+{% endfor %}</pre>
+</div>
+
+<div class="panel">
+  <h2>Tasks</h2>
+  <table class="approval-tasks">
+    <thead><tr><th>ID</th><th>Title</th><th>Agent</th><th>Depends on</th><th>Review</th><th>Acceptance criteria</th><th>Checks</th></tr></thead>
+    <tbody>
+    {% for t in d.tasks %}
+      <tr><td class="mono">{{ t.id }}</td><td>{{ t.title }}</td><td>{{ t.agent }}</td>
+        <td class="mono">{{ t.depends_on | join(', ') or '-' }}</td><td>{{ t.review }}</td>
+        <td><ol>{% for c in t.acceptance_criteria %}<li>{{ c }}</li>{% endfor %}</ol></td>
+        <td class="mono">{% for c in t.checks %}<div>{{ c }}</div>{% else %}-{% endfor %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="panel">
+  <h2>Decision</h2>
+  {% if not enabled %}
+  <p>Dashboard approval is turned off for this project (<code>plan.dashboard_approval = false</code>).
+    Use <code>harness plan approve {{ d.plan_id }}</code> or <code>harness plan reject {{ d.plan_id }} --reason "…"</code> in the project folder.</p>
+  {% elif not has_pin %}
+  <p>No owner PIN is set. Run <code>harness dashboard --set-pin</code> in a terminal to set one, then reload this page.
+    Meanwhile, use <code>harness plan approve {{ d.plan_id }}</code> in the project folder.</p>
+  {% else %}
+  <p class="muted small">Logged in as the owner · <a href="/logout">Log out</a></p>
+  <form method="post" action="{{ base }}/approval" class="approval-form" autocomplete="off">
+    <input type="hidden" name="token" value="{{ token }}">
+    <label>Reason (required to reject) <textarea name="reason" rows="2"></textarea></label>
+    <div class="actions">
+      <button type="submit" name="action" value="approve" class="btn primary">Approve revision {{ d.revision }}</button>
+      <button type="submit" name="action" value="reject" class="btn">Reject</button>
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

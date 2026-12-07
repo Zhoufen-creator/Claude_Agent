@@ -65,7 +65,14 @@ planner = { model = "opus", effort = "high" }   # D-114
 Explore = { model = "haiku", effort = "low" }
 
 [plan]
-require_owner_approval = true         # D-115; approval only via `harness plan approve`
+require_owner_approval = true         # D-115; no MCP tool can approve
+dashboard_approval = true             # D-125; approval page on the dashboard (owner PIN login)
+pin_min_chars = 6
+pin_max_failures = 5                  # wrong PINs in a row before dashboard login locks
+pin_lockout_s = 600
+session_idle_s = 14400                # D-125 revised: dashboard login lasts 4 h idle ...
+session_max_s = 43200                 # ... and at most 12 h in total
+pin_scrypt = { n = 16384, r = 8, p = 1, salt_bytes = 16 }   # owner_pin.json hash parameters (stored with the hash)
 
 [limits]
 max_parallel_writers = 1
@@ -107,6 +114,7 @@ browser = "edge"                      # `harness up` opens the dashboard in: edg
 active_window_s = 300                 # all-projects page marks a project active if it recorded an event this recently
 start_timeout_s = 15                  # `harness up` waits this long for a background dashboard to answer
 start_poll_s = 0.25
+page_token_ttl_s = 1800              # approval form tokens: single use, held in server memory (D-125)
 
 [recording]
 max_payload_chars = 4000

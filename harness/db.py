@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"  # 2: plans.decided_via (D-125)
 
 # Deviations from ARCHITECTURE §9 (reported in reports/M1-report.md):
 #  runs.protected_snapshot  - hashes of protected files at dispatch, used by docs_unchanged
@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS plans (
   goal TEXT NOT NULL, plan_json TEXT NOT NULL,
   status TEXT NOT NULL,
   decided_at TEXT, reject_reason TEXT,
+  decided_via TEXT,
   PRIMARY KEY (plan_id, revision)
 );
 
@@ -156,7 +157,15 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     except sqlite3.OperationalError:
         pass
     conn.executescript(SCHEMA)
+    _migrate(conn)
     conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Columns added after a database was created (CREATE TABLE IF NOT EXISTS does not add them)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(plans)").fetchall()}
+    if "decided_via" not in cols:
+        conn.execute("ALTER TABLE plans ADD COLUMN decided_via TEXT")
 
 
 def connect_ro(root: Path, cfg: dict[str, Any]) -> sqlite3.Connection | None:

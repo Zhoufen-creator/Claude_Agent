@@ -117,9 +117,17 @@ def validate(cfg: Config) -> list[str]:
         ("recording.db_busy_timeout_ms", cfg.get("recording", {}).get("db_busy_timeout_ms"), 1),
         ("dashboard.active_window_s", cfg.get("dashboard", {}).get("active_window_s"), 1),
         ("dashboard.start_timeout_s", cfg.get("dashboard", {}).get("start_timeout_s"), 1),
+        ("plan.pin_min_chars", cfg.get("plan", {}).get("pin_min_chars"), 1),
+        ("plan.pin_max_failures", cfg.get("plan", {}).get("pin_max_failures"), 1),
+        ("plan.pin_lockout_s", cfg.get("plan", {}).get("pin_lockout_s"), 0),
+        ("plan.session_idle_s", cfg.get("plan", {}).get("session_idle_s"), 1),
+        ("plan.session_max_s", cfg.get("plan", {}).get("session_max_s"), 1),
     ):
         if not _is_int(value) or value < minimum:
             p.append(f"{key} must be an integer >= {minimum}")
+    pl = cfg.get("plan", {})
+    if _is_int(pl.get("session_idle_s")) and _is_int(pl.get("session_max_s")) and pl["session_idle_s"] > pl["session_max_s"]:
+        p.append("plan.session_idle_s must not exceed plan.session_max_s")
     if cfg.get("dashboard", {}).get("host") not in ("127.0.0.1", "localhost", "::1"):
         p.append("dashboard.host must be a loopback address (NFR-1)")
     if cfg.get("dashboard", {}).get("browser") not in BROWSERS:

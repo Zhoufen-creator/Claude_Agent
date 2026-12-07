@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block main %}
+<div class="panel login-panel">
+  <h1>Owner login</h1>
+  {% if message %}<p class="muted" role="status">{{ message }}</p>{% endif %}
+  {% if not has_pin %}
+  <p>No owner PIN is set. Run <code>harness dashboard --set-pin</code> in a terminal to set one, then reload this page.
+    Meanwhile, approve plans with <code>harness plan approve &lt;plan_id&gt;</code> in the project folder.</p>
+  {% else %}
+  {% if locked_until %}<p class="refused">Login is locked after repeated wrong PINs until {{ locked_until | int | reset }}. The CLI still works.</p>{% endif %}
+  <p class="muted">One login lets you approve or reject plans until you log out, the session times out, or the dashboard restarts.</p>
+  <form method="post" action="/login" class="approval-form" autocomplete="off">
+    <input type="hidden" name="next" value="{{ next }}">
+    <label>Owner PIN <input type="password" name="pin" required autocomplete="off" autofocus></label>
+    <div class="actions"><button type="submit" class="btn primary">Log in</button></div>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

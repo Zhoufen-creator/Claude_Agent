@@ -9,23 +9,25 @@ only (NFR-1).
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from .. import config, db, registry
-from . import queries
+from .. import config, db, pin, registry
+from . import approval, queries
 
 HERE = Path(__file__).resolve().parent
 APP_ID = "cc-harness"
 PID_NAME = "dashboard.pid"
-PAGES = {"overview": "Board", "tasks": "Task list", "activity": "Activity", "analytics": "Models"}
+PAGES = {"overview": "Board", "approval": "Approval", "tasks": "Task list", "activity": "Activity", "analytics": "Models"}
 
 
 def _local(ts: str | None) -> str:
@@ -79,6 +81,9 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
     # cache-busting: the browser must not keep an old stylesheet after an upgrade
     templates.env.globals["asset_v"] = int(max(f.stat().st_mtime for f in (HERE / "static").iterdir()))
     server_cfg = cfg if cfg is not None else config.defaults()
+    tokens = approval.Tokens(server_cfg["dashboard"]["page_token_ttl_s"])
+    # sessions live in this app instance only: a dashboard restart logs the owner out (D-125 revised)
+    sessions = approval.Sessions(server_cfg["plan"]["session_idle_s"], server_cfg["plan"]["session_max_s"])
 
     def project(pid: int) -> tuple[dict[str, Any], Path]:
         p = registry.get(pid, server_cfg)
@@ -171,6 +176,104 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
     def analytics_page(request: Request, pid: int) -> HTMLResponse:
         p, _ = project(pid)
         return page(request, "analytics", f"/projects/{pid}/p/analytics", "Models", p)
+
+    def form_data(body: bytes) -> dict[str, str]:
+        return {k: v[0] for k, v in parse_qs(body.decode("utf-8", "replace")).items()}
+
+    def session_of(request: Request) -> str | None:
+        """The caller's session token if it is valid (and restart its idle timer), else None."""
+        token = request.cookies.get(approval.COOKIE)
+        return token if sessions.touch(token) else None
+
+    def refuse_request(request: Request) -> Response | None:
+        problem = approval.request_problem(request.headers.get("host"), request.headers.get("origin"),
+                                           server_cfg["dashboard"]["port"])
+        return Response(f"refused: {problem}", status_code=403, media_type="text/plain") if problem else None
+
+    def login_view(request: Request, next_path: str, message: str | None = None, status_code: int = 200,
+                   proj: dict[str, Any] | None = None) -> HTMLResponse:
+        return templates.TemplateResponse(request, "login.html", {
+            "page": "approval" if proj else "", "title": "Log in", "project": proj,
+            "base": f"/projects/{proj['id']}" if proj else "", "next": next_path, "message": message,
+            "has_pin": pin.exists(), "locked_until": pin.locked_until()}, status_code=status_code)
+
+    def approval_view(request: Request, pid: int, message: str | None = None, ok: bool = False,
+                      status_code: int = 200) -> HTMLResponse:
+        p, root = project(pid)
+        cfg = project_cfg(root)
+        prop = with_conn(root, cfg, approval.proposal)
+        enabled = bool(cfg["plan"].get("dashboard_approval"))
+        has_pin = pin.exists()
+        session = session_of(request)
+        if prop and enabled and has_pin and session is None:
+            return login_view(request, f"/projects/{pid}/approval", message or "Log in with the owner PIN to approve "
+                              "or reject plans.", status_code, p)
+        token = tokens.issue(session, pid, prop["plan_id"], prop["revision"]) if prop and enabled and session else None
+        return templates.TemplateResponse(request, "approval.html", {
+            "page": "approval", "title": "Approval", "project": p, "base": f"/projects/{pid}", "d": prop,
+            "enabled": enabled, "has_pin": has_pin, "token": token, "message": message, "ok": ok,
+            "logged_in": session is not None}, status_code=status_code)
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_page(request: Request, next: str = "/") -> HTMLResponse:  # noqa: A002 (query parameter name)
+        target = approval.safe_next(next)
+        if session_of(request):
+            return HTMLResponse(status_code=303, headers={"Location": target})
+        return login_view(request, target)
+
+    @app.post("/login", response_class=HTMLResponse)
+    async def login_post(request: Request) -> Response:
+        refused = refuse_request(request)
+        if refused:
+            return refused
+        form = form_data(await request.body())
+        target = approval.safe_next(form.get("next"))
+        m = re.match(r"^/projects/(\d+)(/|$)", target)
+        hit = registry.get(int(m.group(1)), server_cfg) if m else None
+        # wrong-PIN alerts go to the project the login came from, else to every registered project
+        alert_to = [hit] if hit else registry.projects(server_cfg)
+        alert_dbs = []
+        for it in alert_to:
+            try:
+                alert_dbs.append((Path(it["root"]), config.load(Path(it["root"]))))
+            except config.ConfigError:
+                continue
+        ok, msg = approval.login(form.get("pin", ""), server_cfg, alert_dbs)
+        if not ok:
+            return login_view(request, target, msg, 403)
+        resp = Response(status_code=303, headers={"Location": target})
+        resp.headers["set-cookie"] = approval.cookie_header(sessions.create())
+        return resp
+
+    @app.get("/logout")
+    def logout(request: Request) -> Response:
+        sessions.end(request.cookies.get(approval.COOKIE))
+        resp = Response(status_code=303, headers={"Location": "/login"})
+        resp.headers["set-cookie"] = approval.clear_cookie_header()
+        return resp
+
+    @app.get("/projects/{pid}/approval", response_class=HTMLResponse)
+    def approval_page(request: Request, pid: int) -> HTMLResponse:
+        return approval_view(request, pid)
+
+    @app.post("/projects/{pid}/approval", response_class=HTMLResponse)
+    async def approval_post(request: Request, pid: int) -> Response:
+        _, root = project(pid)
+        refused = refuse_request(request)
+        if refused:
+            return refused
+        session = session_of(request)
+        if session is None:
+            return approval_view(request, pid, "Your session ended or you are not logged in: log in again.", False, 403)
+        form = form_data(await request.body())
+        issued = tokens.take(form.get("token", ""), session, pid)
+        if issued is None:
+            return Response("refused: missing, used or expired page token; reload the approval page",
+                            status_code=403, media_type="text/plain")
+        cfg = project_cfg(root)
+        ok, msg = approval.decide(root, cfg, action=form.get("action", ""), reason=form.get("reason", ""),
+                                  plan_id=issued[0], revision=issued[1])
+        return approval_view(request, pid, msg, ok, 200 if ok else 403)
 
     @app.get("/projects/{pid}/p/overview", response_class=HTMLResponse)
     def p_overview(request: Request, pid: int) -> HTMLResponse:

@@ -23,8 +23,8 @@ or .claude/**.
    ```
    Do not plan yourself; skim docs only as needed to judge results.
 2. If the planner returns open questions, relay them to the owner and **stop**; do not decide product or
-   architecture questions yourself. Otherwise tell the owner the plan is ready (`harness plan show`) and wait
-   until `get_status` shows it `approved`. If rejected, re-dispatch the planner with the owner's reason.
+   architecture questions yourself. Otherwise tell the owner the plan is ready for approval on the dashboard
+   (or with `harness plan show` / `harness plan approve`) and wait until `get_status` shows it `approved`. If rejected, re-dispatch the planner with the owner's reason.
 3. Loop until no task is `ready`, `routed`, `running` or `reviewing`:
    1. `get_status`.
    2. For each ready task (one writer at a time): `route_task(task_id, "work")`. On `needs_refinement`, use the

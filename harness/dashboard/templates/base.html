@@ -22,9 +22,11 @@
   </nav>
 </header>
 <main>
+  {% block main %}
   <div hx-get="{{ partial }}" hx-trigger="load, every {{ poll_ms }}ms" hx-swap="innerHTML">
     <p class="muted">Loading…</p>
   </div>
+  {% endblock %}
 </main>
 </body>
 </html>

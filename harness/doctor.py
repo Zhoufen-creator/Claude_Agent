@@ -272,4 +272,19 @@ def run(root: Path, offline: bool = False) -> Report:
     r.add("OK" if hx else "FAIL", "harness on PATH", hx or "harness not on PATH (run: uv tool install .)")
     py = sys.version_info
     r.add("OK" if py >= (3, 11) else "FAIL", "python", f"{py.major}.{py.minor}.{py.micro}")
+
+    # 13. owner PIN for dashboard approval (D-125)
+    check_owner_pin(r, cfg)
     return r
+
+
+def check_owner_pin(r: Report, cfg: dict[str, Any]) -> None:
+    from . import pin
+
+    if not cfg.get("plan", {}).get("dashboard_approval"):
+        r.add("OK", "owner PIN", "dashboard approval off (plan.dashboard_approval = false); approve with the CLI")
+    elif pin.exists():
+        r.add("OK", "owner PIN", f"set ({pin.path()})")
+    else:
+        r.add("WARN", "owner PIN", "no owner PIN: set one with `harness dashboard --set-pin`; "
+                                   "approval works from the CLI meanwhile")
