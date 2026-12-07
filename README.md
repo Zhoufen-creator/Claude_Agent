@@ -53,15 +53,17 @@ This one command:
 
 1. installs the harness files if they are missing (`.claude/` agents and hooks, `.mcp.json`, `harness.toml`);
 2. runs `harness doctor` and stops if anything fails;
-3. starts the dashboard in the background and opens it in Edge;
+3. starts the dashboard in the background (it prints the URL; `harness dashboard` opens it in Edge);
 4. starts Claude Code as the orchestrator in this terminal.
 
-Ask the orchestrator to plan from the docs. Review and approve the plan in another terminal:
+Ask the orchestrator to plan from the docs. Review and approve the plan on the dashboard's **Approval** page: log in once with your owner PIN (set it with `harness dashboard --set-pin`), and the login lasts until you log out, it times out, or the dashboard restarts. Or approve in another terminal:
 
 ```powershell
 harness plan show
 harness plan approve <plan_id>
 ```
+
+If the terminal closes or the machine shuts down mid-task, run `harness up` again: the orchestrator resets the interrupted task and continues the plan.
 
 The orchestrator then works through the tasks. Follow along on the dashboard at <http://127.0.0.1:8765>.
 
@@ -69,13 +71,14 @@ The orchestrator then works through the tasks. Follow along on the dashboard at 
 
 | Command | What it does |
 |---|---|
-| `harness up` | Init if needed, doctor, open the dashboard, start the orchestrator. `--no-claude`, `--no-browser` |
+| `harness up` | Init if needed, doctor, start the dashboard in the background (no browser), start the orchestrator. `--no-claude` |
 | `harness dashboard` | Open the dashboard from any folder; starts it in the background if needed. `--no-browser`, `--foreground`, `--port` |
-| `harness down` | Stop the background dashboard |
+| `harness dashboard --down` | Stop the background dashboard |
+| `harness dashboard --set-pin` | Set or change the owner PIN for approving plans on the dashboard |
 | `harness projects [add <path> \| remove <id>]` | List the projects shown on the dashboard, or add or remove one (removing never deletes files) |
 | `harness init [path]` | Install the harness files into a repository (never overwrites your files) |
 | `harness doctor [--offline]` | Check Claude Code, hooks, agents, MCP server, config and Jev access |
-| `harness plan show \| approve <id> \| reject <id> --reason "…"` | Review the proposed plan (owner only) |
+| `harness plan show \| approve <id> \| reject <id> --reason "…"` | Review the proposed plan from the terminal (owner only) |
 | `harness status [--json]` | Plan progress in the terminal |
 | `harness route --dry-run <card.json>` | Show which model and effort a task card would get, and why |
 
@@ -91,9 +94,11 @@ Each project has its own `harness.toml`. Missing keys fall back to the defaults 
 | `budget.five_hour_stop` / `budget.weekly_stop` | `85` / `80` | Pause new work at this Pro usage percentage |
 | `routing.max_attempts` | `3` | Attempts per task before it needs refinement |
 | `dashboard.port` | `8765` | Dashboard port (it only listens on 127.0.0.1) |
-| `dashboard.browser` | `"edge"` | `edge`, `default` or `none` |
+| `dashboard.browser` | `"edge"` | Browser `harness dashboard` opens: `edge`, `default` or `none` |
+| `plan.dashboard_approval` | `true` | Allow approving plans on the dashboard after an owner PIN login |
+| `plan.session_idle_s` / `plan.session_max_s` | `14400` / `43200` | Dashboard login ends after 4 h unused or 12 h in total |
 
-Runtime state lives in `.harness/` inside each project, which `harness init` adds to `.gitignore`. The list of projects shown on the dashboard is kept in `%LOCALAPPDATA%\cc-harness\`.
+Runtime state lives in `.harness/` inside each project, which `harness init` adds to `.gitignore`. The list of projects shown on the dashboard and the owner PIN (as a salted hash) are kept in `%LOCALAPPDATA%\cc-harness\`.
 
 ## Development
 
