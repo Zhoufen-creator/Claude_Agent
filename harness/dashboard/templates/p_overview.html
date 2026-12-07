@@ -1,7 +1,9 @@
-{% from "_macros.html" import segbar, legend, usage_tiles %}
+{% from "_macros.html" import segbar, legend, usage_tiles, terminal_banner %}
 {% if d is none %}
 <p class="muted">No harness database yet. Start Claude Code in this project (<code>harness up</code>) and it will appear here.</p>
 {% else %}{% set p = d.plan %}
+{{ terminal_banner(d.banner) }}
+{% if d.open_questions %}<div class="callout">The orchestrator asked you {{ d.open_questions }} question{{ 's' if d.open_questions > 1 }}. <a href="{{ base }}/inbox"><strong>Answer in the inbox</strong></a></div>{% endif %}
 {% if not p %}
 <div class="panel">
   <h1>No plan yet</h1>

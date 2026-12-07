@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -21,13 +22,14 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from .. import config, db, pin, registry
+from .. import config, db, owner, pin, registry
 from . import approval, queries
 
 HERE = Path(__file__).resolve().parent
 APP_ID = "cc-harness"
 PID_NAME = "dashboard.pid"
-PAGES = {"overview": "Board", "approval": "Approval", "tasks": "Task list", "activity": "Activity", "analytics": "Models"}
+PAGES = {"overview": "Board", "approval": "Approval", "inbox": "Inbox", "tasks": "Task list", "activity": "Activity",
+         "analytics": "Models"}
 
 
 def _local(ts: str | None) -> str:
@@ -209,10 +211,30 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
             return login_view(request, f"/projects/{pid}/approval", message or "Log in with the owner PIN to approve "
                               "or reject plans.", status_code, p)
         token = tokens.issue(session, pid, prop["plan_id"], prop["revision"]) if prop and enabled and session else None
+        owner_st = with_conn(root, cfg, lambda c: queries.owner_state(c, cfg)) or {}
         return templates.TemplateResponse(request, "approval.html", {
             "page": "approval", "title": "Approval", "project": p, "base": f"/projects/{pid}", "d": prop,
             "enabled": enabled, "has_pin": has_pin, "token": token, "message": message, "ok": ok,
-            "logged_in": session is not None}, status_code=status_code)
+            "logged_in": session is not None, "owner": owner_st, "cfg": cfg}, status_code=status_code)
+
+    def inbox_view(request: Request, pid: int, message: str | None = None, ok: bool = False,
+                   status_code: int = 200) -> HTMLResponse:
+        p, root = project(pid)
+        cfg = project_cfg(root)
+        session = session_of(request)
+        try:
+            box = with_conn(root, cfg, lambda c: owner.inbox(c, cfg["dashboard"]["owner_rows"]))
+        except sqlite3.OperationalError:  # database from before schema 3: no owner_messages yet
+            box = None
+        box = box or {"open": [], "answered": []}
+        if session:
+            for q in box["open"]:
+                q["token"] = tokens.issue(session, pid, approval.INBOX, q["id"])
+        owner_st = with_conn(root, cfg, lambda c: queries.owner_state(c, cfg)) or {}
+        return templates.TemplateResponse(request, "inbox.html", {
+            "page": "inbox", "title": "Inbox", "project": p, "base": f"/projects/{pid}", "box": box,
+            "logged_in": session is not None, "has_pin": pin.exists(), "message": message, "ok": ok,
+            "owner": owner_st, "cfg": cfg}, status_code=status_code)
 
     @app.get("/login", response_class=HTMLResponse)
     def login_page(request: Request, next: str = "/") -> HTMLResponse:  # noqa: A002 (query parameter name)
@@ -267,13 +289,35 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
             return approval_view(request, pid, "Your session ended or you are not logged in: log in again.", False, 403)
         form = form_data(await request.body())
         issued = tokens.take(form.get("token", ""), session, pid)
-        if issued is None:
+        if issued is None or issued[0] == approval.INBOX:
             return Response("refused: missing, used or expired page token; reload the approval page",
                             status_code=403, media_type="text/plain")
         cfg = project_cfg(root)
-        ok, msg = approval.decide(root, cfg, action=form.get("action", ""), reason=form.get("reason", ""),
-                                  plan_id=issued[0], revision=issued[1])
+        ok, msg = approval.decide(root, cfg, plan_id=issued[0], revision=issued[1], form=form)
         return approval_view(request, pid, msg, ok, 200 if ok else 403)
+
+    @app.get("/projects/{pid}/inbox", response_class=HTMLResponse)
+    def inbox_page(request: Request, pid: int) -> HTMLResponse:
+        return inbox_view(request, pid)
+
+    @app.post("/projects/{pid}/inbox", response_class=HTMLResponse)
+    async def inbox_post(request: Request, pid: int) -> Response:
+        _, root = project(pid)
+        refused = refuse_request(request)
+        if refused:
+            return refused
+        session = session_of(request)
+        if session is None:
+            return inbox_view(request, pid, "Your session ended or you are not logged in: log in again.", False, 403)
+        form = form_data(await request.body())
+        issued = tokens.take(form.get("token", ""), session, pid)
+        if issued is None or issued[0] != approval.INBOX:
+            return Response("refused: missing, used or expired page token; reload the inbox page",
+                            status_code=403, media_type="text/plain")
+        cfg = project_cfg(root)
+        text = form.get("option") or form.get("answer", "")
+        ok, msg = approval.answer(root, cfg, issued[1], text)
+        return inbox_view(request, pid, msg, ok, 200 if ok else 403)
 
     @app.get("/projects/{pid}/p/overview", response_class=HTMLResponse)
     def p_overview(request: Request, pid: int) -> HTMLResponse:

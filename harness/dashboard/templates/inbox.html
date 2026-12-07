@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% from "_macros.html" import terminal_banner, deliveries %}
+{% block main %}
+{{ terminal_banner(owner.banner) }}
+{% if message %}<div class="callout {{ 'ok' if ok else 'refused' }}" role="status">{{ message }}</div>{% endif %}
+<div class="panel">
+  <h1>Questions from the orchestrator</h1>
+  {% if not box.open %}
+  <p class="muted">No open questions. When the orchestrator needs a decision it asks here, and the question is repeated in the terminal.</p>
+  {% elif not logged_in %}
+  <p>{% if has_pin %}<a href="/login?next={{ base }}/inbox"><strong>Log in with the owner PIN</strong></a> to answer.{% else %}No owner PIN is set: run <code>harness dashboard --set-pin</code> in a terminal, or answer in the Claude Code terminal.{% endif %}</p>
+  {% else %}
+  <p class="muted small">Logged in as the owner · <a href="/logout">Log out</a></p>
+  {% endif %}
+  {% for q in box.open %}
+  <div class="question">
+    <div class="small muted">Question {{ q.id }} · {{ q.kind | replace('_', ' ') }}{% if q.task_id %} · task <span class="mono">{{ q.task_id }}</span>{% endif %} · asked {{ q.ts | when }}</div>
+    <div class="msg">{{ q.body }}</div>
+    {% if logged_in %}
+    <form method="post" action="{{ base }}/inbox" class="answer-form" autocomplete="off">
+      <input type="hidden" name="token" value="{{ q.token }}">
+      {% if q.options %}<div class="actions">{% for o in q.options %}<button type="submit" name="option" value="{{ o }}" class="btn">{{ o }}</button>{% endfor %}</div>{% endif %}
+      <label>{{ 'Or write an answer' if q.options else 'Your answer' }} <textarea name="answer" rows="3" maxlength="{{ cfg.channel.max_message_chars }}"></textarea></label>
+      <div class="actions"><button type="submit" class="btn primary">Send answer</button></div>
+    </form>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+
+<div class="panel">
+  <h2>Sent to the orchestrator</h2>
+  {{ deliveries(owner.deliveries, cfg) }}
+</div>
+
+{% if box.answered %}
+<div class="panel">
+  <h2>Answered</h2>
+  {% for q in box.answered %}
+  <div class="question done">
+    <div class="small muted">Question {{ q.id }} · {{ q.kind | replace('_', ' ') }}{% if q.task_id %} · task <span class="mono">{{ q.task_id }}</span>{% endif %} · asked {{ q.ts | when }}</div>
+    <div class="msg">{{ q.body }}</div>
+    {% if q.answer %}<div class="msg answer">{{ q.answer.body }}</div>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

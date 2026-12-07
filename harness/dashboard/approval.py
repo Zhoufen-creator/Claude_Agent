@@ -1,10 +1,14 @@
-"""Plan approval on the dashboard (D-125 revised, ARCHITECTURE §10.4).
+"""Plan review on the dashboard (D-125 revised, D-126, ARCHITECTURE §10.4) and owner inbox answers (§10.5).
+
+Review: every task is marked OK or gets a comment, plus an optional general comment; one Send approves when all
+tasks are OK and nothing is commented, otherwise rejects with a reason built from the comments. Either way one
+`plan_decided` message for the orchestrator is stored in the same transaction (the owner channel delivers it).
 
 The owner logs in once at `/login` with the owner PIN (constant-time, with lockout) and gets a session: a random
 256-bit token held only in this server's memory, sent as an `HttpOnly`, `SameSite=Strict` cookie. It ends after
 `plan.session_idle_s` without use, after `plan.session_max_s` in total, on `/logout`, or when the server restarts.
 
-Every approve/reject is a POST that passes, in order: `Host` is the dashboard's loopback host and port, `Origin` is
+Every Send (and inbox answer) is a POST that passes, in order: `Host` is the dashboard's loopback host and port, `Origin` is
 the dashboard's own origin, a valid session, and a single-use form token issued with the page to that session.
 Only then does it call the same functions as `harness plan approve|reject`, in one short `BEGIN IMMEDIATE`
 transaction on the one project's database. Every refusal leaves the plan unchanged. The session token is never
@@ -21,11 +25,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .. import db, pin
+from .. import db, owner, pin
 from .. import plan as planmod
 
 LOOPBACK_NAMES = ("127.0.0.1", "localhost")
 COOKIE = "harness_session"
+INBOX = "inbox"  # form tokens for inbox answers carry this in place of a plan id
 SESSION_BYTES = 32  # 256-bit session token (ARCHITECTURE §10.4); a format fact, not a tuned value
 
 
@@ -166,19 +171,44 @@ def proposal(conn: sqlite3.Connection) -> dict[str, Any] | None:
     base = json.loads(appr["plan_json"]) if appr else None
     return {"plan_id": plan_id, "revision": rev["revision"], "created_at": rev["created_at"], "goal": obj.get("goal"),
             "source_docs": obj.get("source_docs", []), "milestone": obj.get("milestone"),
+            "owner_notes": obj.get("owner_notes"),
             "tasks": [{**t, "review": t.get("review", "auto")} for t in obj.get("tasks", [])],
             "approved_revision": appr["revision"] if appr else None, "diff": planmod.diff(base, obj)}
 
 
-def decide(root: Path, cfg: dict[str, Any], *, action: str, reason: str, plan_id: str,
-           revision: int) -> tuple[bool, str]:
-    """Approve or reject the revision the form showed (session and form token already checked)."""
+def one_line(text: str | None) -> str:
+    return " ".join((text or "").split())
+
+
+def build_review(revision: int, task_ids: list[str], form: dict[str, str]) -> tuple[str | None, str, str | None]:
+    """(action, reason, problem) from the review form: `ok:<id>` = "1", `comment:<id>`, `general` (§10.4).
+
+    OK and a comment exclude each other on the page (D-127). A form that still carries both (no script, or a
+    scripted post) counts the task as commented: the server rejects on any comment. Any comment rejects, with the reason
+    `Owner review of revision <r>:` + `- <task id>: <comment>` lines + `- General: <comment>`."""
+    lines, missing = [], []
+    for tid in task_ids:
+        comment = one_line(form.get(f"comment:{tid}"))
+        if comment:
+            lines.append(f"- {tid}: {comment}")
+        elif form.get(f"ok:{tid}") != "1":
+            missing.append(tid)
+    if missing:
+        return None, "", f"mark every task OK or comment on it before sending (not done: {', '.join(missing)})"
+    general = one_line(form.get("general"))
+    if general:
+        lines.append(f"- General: {general}")
+    if not lines:
+        return "approve", "", None
+    return "reject", f"Owner review of revision {revision}:\n" + "\n".join(lines), None
+
+
+def decide(root: Path, cfg: dict[str, Any], *, plan_id: str, revision: int,
+           form: dict[str, str]) -> tuple[bool, str]:
+    """Send of the review page (session and form token already checked): approve or reject the revision the
+    page showed and queue one `plan_decided` message, in one transaction. Every refusal changes nothing."""
     if not cfg["plan"].get("dashboard_approval"):
         return False, "dashboard approval is turned off (plan.dashboard_approval); use harness plan approve|reject"
-    if action not in ("approve", "reject"):
-        return False, "unknown action"
-    if action == "reject" and not reason.strip():
-        return False, "a reason is required to reject"
     if not db.db_path(root).exists():
         return False, "this project has no harness database yet"
     conn = db.connect(root, cfg)
@@ -186,13 +216,38 @@ def decide(root: Path, cfg: dict[str, Any], *, action: str, reason: str, plan_id
         rev = planmod.latest_revision(conn, plan_id)
         if rev is None or rev["revision"] != revision or rev["status"] != planmod.PROPOSED:
             return False, "the plan changed since this page was loaded; reload and check it again"
+        task_ids = [t["id"] for t in json.loads(rev["plan_json"]).get("tasks", [])]
+        action, reason, problem = build_review(revision, task_ids, form)
+        if action is None:
+            return False, problem or "incomplete review"
+        body = planmod.decision_body(plan_id, revision, action, reason, via="dashboard")
+        limit = cfg["channel"]["max_message_chars"]
+        if len(body) > limit:
+            return False, (f"the review is too long ({len(body)} characters with the message header; the limit is "
+                           f"{limit}, channel.max_message_chars): shorten the comments")
         try:
             if action == "approve":
                 planmod.approve(conn, root, plan_id, via="dashboard")
                 return True, f"approved {plan_id} revision {revision}"
-            planmod.reject(conn, root, plan_id, reason.strip(), via="dashboard")
-            return True, f"rejected {plan_id} revision {revision}"
+            planmod.reject(conn, root, plan_id, reason, via="dashboard")
+            return True, f"rejected {plan_id} revision {revision} with your comments"
         except ValueError as e:
             return False, str(e)
+    finally:
+        conn.close()
+
+
+def answer(root: Path, cfg: dict[str, Any], question_id: int, text: str) -> tuple[bool, str]:
+    """Inbox answer (session and form token already checked): mark the question answered and queue one `answer`
+    message with `reply_to`, in one transaction."""
+    if not db.db_path(root).exists():
+        return False, "this project has no harness database yet"
+    text = (text or "").strip()
+    limit = cfg["channel"]["max_message_chars"]
+    if len(text) > limit:
+        return False, f"the answer has {len(text)} characters; the limit is {limit} (channel.max_message_chars)"
+    conn = db.connect(root, cfg)
+    try:
+        return owner.answer(conn, question_id, text)
     finally:
         conn.close()

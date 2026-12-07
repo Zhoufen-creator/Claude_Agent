@@ -8,7 +8,7 @@
 {% else %}
 <div class="projects">
 {% for p in items %}{% set s = p.summary %}
-<a class="proj" href="/projects/{{ p.id }}{{ '/approval' if s and s.state == 'awaiting approval' else '' }}" title="{{ p.root }}">
+<a class="proj" href="/projects/{{ p.id }}{{ '/approval' if s and s.state == 'awaiting approval' else ('/inbox' if s and s.open_questions else '') }}" title="{{ p.root }}">
   <div class="top">
     <span class="name">{{ p.name }}</span>
     {% if s %}
@@ -16,12 +16,14 @@
     <span class="chip {{ cls }}">{{ 'working' if s.state == 'running' else s.state }}</span>
     {% else %}<span class="chip">not started</span>{% endif %}
   </div>
+  {% if s and s.banner %}<div class="banner-line bad">Waiting for you in the terminal{% if s.banner.message %}: {{ s.banner.message }}{% endif %}</div>{% endif %}
   {% if s %}
   <div class="goal">{{ s.plan.goal if s.plan else 'No plan yet' }}</div>
   {% if s.total %}{{ segbar(s.segments, true) }}{% else %}<div class="segbar thin"><span class="seg-waiting" style="flex:1"></span></div>{% endif %}
   <div class="facts">
     {% if s.total %}<span><b>{{ s.done }}/{{ s.total }}</b> done</span>{% elif s.plan and s.proposed %}<span><b>{{ s.proposed }}</b> tasks proposed</span>{% endif %}
     {% if s.state == 'awaiting approval' %}<span class="warn">open to review and approve</span>{% endif %}
+    {% if s.open_questions %}<span class="warn"><b>{{ s.open_questions }}</b> open question{{ 's' if s.open_questions > 1 }}</span>{% endif %}
     {% if s.running %}<span><b>{{ s.running }}</b> working</span>{% endif %}
     {% if s.attention %}<span class="bad"><b class="bad">{{ s.attention }}</b> need attention</span>{% endif %}
     {% if s.error %}<span class="bad">{{ s.error }} error{{ 's' if s.error > 1 }}</span>{% endif %}

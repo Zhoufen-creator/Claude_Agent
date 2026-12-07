@@ -70,9 +70,21 @@ def token(client: TestClient, pid: int) -> str:
     return m.group(1)
 
 
+TASK_IDS = ("T-001", "T-002", "T-003")
+
+
+def review_form(action: str, reason: str) -> dict[str, str]:
+    """The review page's Send (D-126): approve = every task OK; reject = every task OK plus a general comment.
+    A reject without a reason sends no marks at all, so the review is incomplete and refused."""
+    marks = {f"ok:{t}": "1" for t in TASK_IDS}
+    if action == "approve":
+        return marks
+    return {**marks, "general": reason} if reason else {}
+
+
 def post(client: TestClient, pid: int, tok: str | None, *, action: str = "approve", reason: str = "",
          headers: dict[str, str] | None = None) -> Any:
-    form = {"action": action, "reason": reason}
+    form = review_form(action, reason)
     if tok is not None:
         form["token"] = tok
     return client.post(f"/projects/{pid}/approval", content=urlencode(form), headers={**FORM, **(headers or {})})
@@ -133,9 +145,9 @@ def test_reject_stores_reason(project, cfg, conn, proposed, client) -> None:  # 
     r = post(client, pid, token(client, pid), action="reject", reason="split T-002 into two tasks")
     assert r.status_code == 200
     row = latest(conn)
-    assert (row["status"], row["reject_reason"], row["decided_via"]) == ("rejected", "split T-002 into two tasks",
-                                                                         "dashboard")
-    assert service.get_status(conn, cfg)["plan"]["reject_reason"] == "split T-002 into two tasks"
+    reason = "Owner review of revision 1:\n- General: split T-002 into two tasks"
+    assert (row["status"], row["reject_reason"], row["decided_via"]) == ("rejected", reason, "dashboard")
+    assert service.get_status(conn, cfg)["plan"]["reject_reason"] == reason
 
 
 def test_cli_records_decided_via_cli(project, cfg, conn, proposed) -> None:  # type: ignore[no-untyped-def]
@@ -397,7 +409,7 @@ def test_dashboard_approval_off(project, cfg, conn, proposed) -> None:  # type: 
     c = logged_in(TestClient(create_app(pcfg), base_url=BASE, follow_redirects=False))
     html = c.get(f"/projects/{pid_of(project)}/approval").text
     assert "turned off" in html and 'name="token"' not in html
-    ok, msg = approval.decide(project, pcfg, action="approve", reason="", plan_id=proposed["plan_id"], revision=1)
+    ok, msg = approval.decide(project, pcfg, plan_id=proposed["plan_id"], revision=1, form=review_form("approve", ""))
     assert not ok and "turned off" in msg
     assert_unchanged(conn)
 

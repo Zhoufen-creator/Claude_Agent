@@ -167,3 +167,26 @@ table.approval-tasks ol { margin: 0; padding-left: 18px; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .panel > h1:first-child, .panel > h2:first-child { margin-top: 0; }
 .login-panel { max-width: 460px; }
+
+/* M7: review page, inbox, delivery state, terminal banner (D-126) */
+.owner-notes, .msg { white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-task { border-top: 1px solid var(--line); padding: 12px 0; }
+.review-task:first-of-type { border-top: 0; }
+.review-task .rt-body p { margin: 6px 0; }
+.review-task .rt-body ol { margin: 4px 0 0; }
+.rt-review { display: flex; gap: 12px; align-items: flex-start; margin-top: 8px; }
+.rt-review textarea { flex: 1; }
+.ok-mark { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-weight: 600; padding-top: 6px; }
+.review-form textarea, .answer-form textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.review-form label, .answer-form label { display: grid; gap: 4px; font-size: 13px; margin: 8px 0; }
+.review-form .actions, .answer-form .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+button[disabled] { opacity: .5; cursor: not-allowed; }
+.question { border-top: 1px solid var(--line); padding: 12px 0; }
+.question .msg { margin: 6px 0; }
+.question .msg.answer { padding-left: 10px; border-left: 3px solid var(--good, #2a7); }
+.question.done { opacity: .85; }
+table.deliveries { width: 100%; border-collapse: collapse; }
+table.deliveries td, table.deliveries th { text-align: left; vertical-align: top; padding: 6px 8px; border-top: 1px solid var(--line); }
+table.deliveries .msg { max-height: 6em; overflow: auto; }
+.callout.banner { margin-bottom: 12px; }
+.banner-line { font-size: 12px; margin: 4px 0; }

@@ -1,0 +1,9 @@
+{
+  "session_id": "1c1502f3-0eec-48ac-b177-fb85642b1302",
+  "transcript_path": "C:\\Users\\owner\\.claude\\projects\\C--proj\\1c1502f3-0eec-48ac-b177-fb85642b1302.jsonl",
+  "cwd": "C:\\proj",
+  "hook_event_name": "Notification",
+  "message": "Claude needs your permission to use Bash",
+  "notification_type": "permission_prompt",
+  "title": "Permission needed"
+}

@@ -30,3 +30,25 @@
   <div class="meter {{ 'bad' if bc and w is not none and w >= bc.weekly_stop else ('warn' if bc and w is not none and w >= bc.weekly_warn else '') }}"><span style="width: {{ w or 0 }}%"></span></div>
 </div>
 {%- endmacro %}
+
+{% macro terminal_banner(b) -%}
+{% if b %}<div class="callout refused banner" role="alert"><strong>Claude Code is waiting for you in the terminal</strong>{% if b.message %}: {{ b.message }}{% endif %} <span class="muted small">({{ b.ts | when }})</span></div>{% endif %}
+{%- endmacro %}
+
+{% macro delivery_state(m, cfg) -%}
+{% set label = {'pending': 'waiting to be sent', 'sent': 'sent to Claude Code', 'seen': 'picked up by the orchestrator'}[m.status] %}
+<span class="chip {{ 'c-done' if m.status == 'seen' else ('c-attention' if m.late else 'c-awaiting') }}">{{ label }}</span>
+{% if m.late %}<div class="small bad">Not picked up after {{ cfg.channel.ack_timeout_s }} s. Write "continue" in the Claude Code terminal, or start it with <code>harness up</code>.</div>{% endif %}
+{%- endmacro %}
+
+{% macro deliveries(items, cfg) -%}
+{% if items %}
+<table class="deliveries">
+  <thead><tr><th>#</th><th>Sent</th><th>Kind</th><th>Message</th><th>Delivery</th></tr></thead>
+  <tbody>{% for m in items %}
+  <tr><td class="mono">{{ m.id }}</td><td>{{ m.ts | when }}</td><td>{{ m.kind | replace('_', ' ') }}</td>
+    <td><div class="msg">{{ m.body }}</div></td><td>{{ delivery_state(m, cfg) }}</td></tr>
+  {% endfor %}</tbody>
+</table>
+{% else %}<p class="muted">Nothing sent to the orchestrator yet.</p>{% endif %}
+{%- endmacro %}

@@ -1,5 +1,7 @@
 {% extends "base.html" %}
+{% from "_macros.html" import terminal_banner, deliveries %}
 {% block main %}
+{{ terminal_banner(owner.banner) }}
 {% if message %}<div class="callout {{ 'ok' if ok else 'refused' }}" role="status">{{ message }}</div>{% endif %}
 {% if not d %}
 <div class="panel"><h1>Nothing to approve</h1>
@@ -15,24 +17,41 @@
 </div>
 
 <div class="panel">
+  <h2>Planner's notes for you</h2>
+  {% if d.owner_notes %}<div class="owner-notes">{{ d.owner_notes }}</div>
+  {% else %}<p class="muted">The planner left no notes on this revision.</p>{% endif %}
+</div>
+
+<div class="panel">
   <h2>Changes {% if d.approved_revision %}against approved revision {{ d.approved_revision }}{% endif %}</h2>
   <pre class="diff">{% for line in d.diff %}{{ line }}
 {% endfor %}</pre>
 </div>
 
+{% set can_send = enabled and has_pin and token %}
+{% if can_send %}<form method="post" action="{{ base }}/approval" class="review-form" id="review" autocomplete="off">
+  <input type="hidden" name="token" value="{{ token }}">{% endif %}
 <div class="panel">
   <h2>Tasks</h2>
-  <table class="approval-tasks">
-    <thead><tr><th>ID</th><th>Title</th><th>Agent</th><th>Depends on</th><th>Review</th><th>Acceptance criteria</th><th>Checks</th></tr></thead>
-    <tbody>
-    {% for t in d.tasks %}
-      <tr><td class="mono">{{ t.id }}</td><td>{{ t.title }}</td><td>{{ t.agent }}</td>
-        <td class="mono">{{ t.depends_on | join(', ') or '-' }}</td><td>{{ t.review }}</td>
-        <td><ol>{% for c in t.acceptance_criteria %}<li>{{ c }}</li>{% endfor %}</ol></td>
-        <td class="mono">{% for c in t.checks %}<div>{{ c }}</div>{% else %}-{% endfor %}</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
+  <p class="muted small">Mark each task OK or write a comment on it, not both: a comment clears the OK mark and OK clears the comment. All OK approves the revision; any comment sends it back to the planner with your comments.</p>
+  {% for t in d.tasks %}
+  <div class="review-task" data-task="{{ t.id }}">
+    <div class="rt-head"><span class="mono">{{ t.id }}</span> <strong>{{ t.title }}</strong>
+      <span class="muted small">· {{ t.agent }} · review {{ t.review }}{% if t.depends_on %} · after {{ t.depends_on | join(', ') }}{% endif %}</span></div>
+    <div class="rt-body">
+      <p>{{ t.description }}</p>
+      <div class="small"><strong>Files:</strong> <span class="mono">{{ t.files | join(', ') or '-' }}</span></div>
+      <div class="small"><strong>Acceptance criteria:</strong><ol>{% for c in t.acceptance_criteria %}<li>{{ c }}</li>{% endfor %}</ol></div>
+      <div class="small"><strong>Checks:</strong> {% for c in t.checks %}<code>{{ c }}</code> {% else %}-{% endfor %}</div>
+    </div>
+    {% if can_send %}
+    <div class="rt-review">
+      <label class="ok-mark"><input type="checkbox" name="ok:{{ t.id }}" value="1"> OK</label>
+      <textarea name="comment:{{ t.id }}" rows="2" placeholder="Comment on {{ t.id }} (sends the plan back)"></textarea>
+    </div>
+    {% endif %}
+  </div>
+  {% endfor %}
 </div>
 
 <div class="panel">
@@ -45,15 +64,54 @@
     Meanwhile, use <code>harness plan approve {{ d.plan_id }}</code> in the project folder.</p>
   {% else %}
   <p class="muted small">Logged in as the owner · <a href="/logout">Log out</a></p>
-  <form method="post" action="{{ base }}/approval" class="approval-form" autocomplete="off">
-    <input type="hidden" name="token" value="{{ token }}">
-    <label>Reason (required to reject) <textarea name="reason" rows="2"></textarea></label>
-    <div class="actions">
-      <button type="submit" name="action" value="approve" class="btn primary">Approve revision {{ d.revision }}</button>
-      <button type="submit" name="action" value="reject" class="btn">Reject</button>
-    </div>
-  </form>
+  <label>General comment (optional; any comment sends the plan back) <textarea name="general" rows="2"></textarea></label>
+  <div class="actions">
+    <button type="submit" class="btn primary" id="send">Send review</button>
+    <span class="muted small" id="send-hint">Mark every task OK or comment on it first.</span>
+  </div>
+  <p class="muted small">At most {{ cfg.channel.max_message_chars }} characters in all. The orchestrator gets your decision through Claude Code when it was started with <code>harness up</code>; otherwise on its next <code>get_status</code>.</p>
   {% endif %}
 </div>
+{% if can_send %}</form>
+<script>
+(function () {
+  var form = document.getElementById('review'), send = document.getElementById('send'), hint = document.getElementById('send-hint');
+  function update() {
+    var tasks = form.querySelectorAll('.review-task'), open = 0, comments = 0;
+    tasks.forEach(function (t) {
+      var id = t.getAttribute('data-task');
+      var ok = form.querySelector('input[name="ok:' + id + '"]').checked;
+      var c = form.querySelector('textarea[name="comment:' + id + '"]').value.trim();
+      if (c) comments++; else if (!ok) open++;
+    });
+    if (form.querySelector('textarea[name="general"]').value.trim()) comments++;
+    send.disabled = open > 0;
+    hint.textContent = open > 0 ? 'Mark every task OK or comment on it first (' + open + ' left).'
+      : (comments ? 'Sends the plan back to the planner with your comments.' : 'Approves the revision.');
+    send.textContent = open > 0 ? 'Send review' : (comments ? 'Send comments (reject)' : 'Send: approve revision {{ d.revision }}');
+  }
+  // OK and a comment exclude each other (D-127): a comment clears the task's OK mark, ticking OK clears the comment.
+  function exclusive(e) {
+    var el = e.target, name = el.getAttribute('name') || '', id;
+    if (name.indexOf('comment:') === 0 && el.value.trim()) {
+      id = name.slice(8);
+      form.querySelector('input[name="ok:' + id + '"]').checked = false;
+    } else if (name.indexOf('ok:') === 0 && el.checked) {
+      id = name.slice(3);
+      form.querySelector('textarea[name="comment:' + id + '"]').value = '';
+    }
+    update();
+  }
+  form.addEventListener('input', exclusive);
+  form.addEventListener('change', exclusive);
+  update();
+})();
+</script>
 {% endif %}
+{% endif %}
+
+<div class="panel">
+  <h2>Sent to the orchestrator</h2>
+  {{ deliveries(owner.deliveries, cfg) }}
+</div>
 {% endblock %}

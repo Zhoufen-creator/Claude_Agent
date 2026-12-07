@@ -7,7 +7,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from .. import checks, db, status
+from .. import checks, db, owner, status
 from .. import plan as planmod
 from ..config import TIERS
 
@@ -152,7 +152,40 @@ def project_summary(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, 
     segments = [{"key": k, "title": title, "n": groups.get(k, 0)} for k, title, _, _ in reversed(COLUMNS)]
     return {"plan": plan, "done": done, "total": total, "counts": counts, "running": running, "state": state,
             "last_event": last_ts, "warn": alerts.get("warn") or 0, "error": alerts.get("error") or 0,
-            "segments": segments, "attention": groups.get("attention", 0), "proposed": proposed}
+            "segments": segments, "attention": groups.get("attention", 0), "proposed": proposed,
+            **owner_state(conn, cfg)}
+
+
+BANNER_TYPES = ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input")  # §10.5
+
+
+def terminal_banner(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    """"Claude Code is waiting for you in the terminal": the newest event of the newest orchestrator session is a
+    Notification of a waiting type (§10.5). `idle_prompt` and any later event of that session clear it."""
+    s = db.one(conn, "SELECT session_id FROM sessions WHERE agent_type='orchestrator' ORDER BY started_at DESC LIMIT 1")
+    if not s:
+        return None
+    ev = db.one(conn, "SELECT ts, hook_event, payload_json FROM events WHERE session_id=? ORDER BY id DESC LIMIT 1",
+                (s["session_id"],))
+    if not ev or ev["hook_event"] != "Notification":
+        return None
+    try:
+        p = json.loads(ev["payload_json"] or "{}")
+    except ValueError:
+        return None
+    if p.get("notification_type") not in BANNER_TYPES:
+        return None
+    return {"ts": ev["ts"], "type": p.get("notification_type"), "message": p.get("message") or ""}
+
+
+def owner_state(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, Any]:
+    """Open-question count, terminal banner and recent deliveries (D-126). A project database from before
+    schema 3 has no owner_messages table yet: report nothing rather than fail the page."""
+    try:
+        return {"open_questions": owner.open_count(conn), "banner": terminal_banner(conn),
+                "deliveries": owner.deliveries(conn, cfg, cfg["dashboard"]["owner_rows"])}
+    except sqlite3.OperationalError:
+        return {"open_questions": 0, "banner": None, "deliveries": []}
 
 
 def latest_usage(conn: sqlite3.Connection) -> dict[str, Any] | None:
@@ -228,7 +261,7 @@ def board(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, Any]:
                               " ORDER BY id DESC LIMIT 5")
     return {"plan": plan, "columns": columns, "abandoned": abandoned, "total": total, "counts": counts,
             "segments": segments, "usage": usage, "budget": status.budget(conn, cfg, pid), "alerts": attention,
-            "pct_done": (100 * counts["done"] / total) if total else 0}
+            "pct_done": (100 * counts["done"] / total) if total else 0, **owner_state(conn, cfg)}
 
 
 def task_page(conn: sqlite3.Connection, cfg: dict[str, Any], task_id: str, root: Path) -> dict[str, Any] | None:
