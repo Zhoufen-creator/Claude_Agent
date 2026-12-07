@@ -96,8 +96,9 @@ def open_browser(target: str, browser: str) -> str:
     return f"opened {target} in the default browser"
 
 
-def up(root: Path, *, init: Callable[[Path], list[str]], claude: bool = True, browser: bool = True,
+def up(root: Path, *, init: Callable[[Path], list[str]], claude: bool = True,
        out: Callable[[str], None] = print) -> int:
+    """`harness up` (ARCHITECTURE §10.3). Never opens a browser (D-121 revised): it prints the dashboard URL."""
     from . import doctor
 
     if not (root / ".git").exists():
@@ -119,8 +120,8 @@ def up(root: Path, *, init: Callable[[Path], list[str]], claude: bool = True, br
     pid = registry.register(root, cfg)
     ok, msg = ensure_dashboard(root, cfg)
     out(msg)
-    if ok and browser:
-        out(open_browser(url(cfg, pid), cfg["dashboard"]["browser"]))
+    if ok:
+        out(f"dashboard: {url(cfg, pid)}  (open it with `harness dashboard`)")
 
     if not claude:
         return 0
@@ -132,8 +133,8 @@ def up(root: Path, *, init: Callable[[Path], list[str]], claude: bool = True, br
     return subprocess.call([exe, "--agent", "orchestrator"], cwd=root)
 
 
-def down(cfg: dict[str, Any], out: Callable[[str], None] = print) -> int:
-    """Stop the background dashboard started by `harness up` (or any `harness dashboard`)."""
+def stop_dashboard(cfg: dict[str, Any], out: Callable[[str], None] = print) -> int:
+    """`harness dashboard --down`: stop the background dashboard through its PID file (replaces `harness down`)."""
     import signal
 
     pid_file = registry.app_dir() / PID_NAME

@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 import pytest
 from fastapi.testclient import TestClient
 
-from harness import config, db, doctor, pin, registry, service
+from harness import cli, config, db, doctor, pin, registry, service
 from harness import plan as planmod
 from harness.dashboard import approval
 from harness.dashboard.app import create_app
@@ -444,8 +444,26 @@ def test_pin_file_holds_no_plaintext(cfg) -> None:  # type: ignore[no-untyped-de
         pin.set_pin("123", cfg)
 
 
+def test_set_pin_refuses_non_interactive(cfg, monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(cli, "_interactive", lambda: False)
+    assert cli.set_pin(cfg, ask=lambda prompt: pytest.fail("must not prompt")) == 2
+    assert "interactive terminal" in capsys.readouterr().err and not pin.exists()
+    assert cli.main(["dashboard", "--set-pin"]) == 2  # pytest's stdin is not a terminal
 
 
+def test_set_pin_interactive_flow(cfg, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(cli, "_interactive", lambda: True)
+    answers = iter([PIN, PIN])
+    assert cli.set_pin(cfg, ask=lambda prompt: next(answers)) == 0 and pin.matches(PIN)
+    # change: current PIN first
+    answers = iter(["wrong-one", "135791", "135791"])
+    assert cli.set_pin(cfg, ask=lambda prompt: next(answers)) == 1 and pin.matches(PIN)
+    answers = iter([PIN, "135791", "135792"])
+    assert cli.set_pin(cfg, ask=lambda prompt: next(answers)) == 1 and pin.matches(PIN)
+    answers = iter([PIN, "135791", "135791"])
+    assert cli.set_pin(cfg, ask=lambda prompt: next(answers)) == 0 and pin.matches("135791")
+    answers = iter(["135791", "12", "12"])
+    assert cli.set_pin(cfg, ask=lambda prompt: next(answers)) == 1  # too short
 
 
 # ---------------------------------------------------------------- doctor item 13

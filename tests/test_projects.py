@@ -141,14 +141,14 @@ def test_up_runs_everything(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
 
     monkeypatch.setattr("harness.doctor.run", fake_doctor)
     monkeypatch.setattr(launcher, "ensure_dashboard", lambda root, cfg: (True, "dashboard ok"))
-    monkeypatch.setattr(launcher, "open_browser", lambda target, browser: calls.setdefault("browser", (target, browser)))
+    monkeypatch.setattr(launcher, "open_browser", lambda target, browser: pytest.fail("harness up opens no browser"))
     monkeypatch.setattr(launcher, "which", lambda name: "claude.exe")
     monkeypatch.setattr(launcher.subprocess, "call", lambda argv, cwd: calls.setdefault("claude", (argv, cwd)) and 0)
     lines: list[str] = []
     assert launcher.up(p, init=cli.init_project, out=lines.append) == 0
     assert (p / "harness.toml").exists() and calls["doctor"] is True
     pid = registry.find(str(p), config.load(p))["id"]
-    assert calls["browser"] == (f"http://127.0.0.1:8765/projects/{pid}", "edge")
+    assert any(line.startswith(f"dashboard: http://127.0.0.1:8765/projects/{pid}") for line in lines)  # URL printed
     assert calls["claude"] == (["claude.exe", "--agent", "orchestrator"], p)
 
 
@@ -180,10 +180,15 @@ def test_open_browser_none() -> None:
     assert "open http://x" in launcher.open_browser("http://x", "none")
 
 
+def test_up_has_no_browser_flag(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["--project", str(tmp_path), "up", "--no-browser"])
+
+
 def test_down_without_dashboard(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(launcher, "dashboard_state", lambda cfg: "none")
     lines: list[str] = []
-    assert launcher.down(config.defaults(), out=lines.append) == 0
+    assert launcher.stop_dashboard(config.defaults(), out=lines.append) == 0
     assert "nothing to stop" in lines[0]
 
 
@@ -195,9 +200,28 @@ def test_down_stale_pid(monkeypatch: pytest.MonkeyPatch) -> None:
     pid_file.write_text("123456", encoding="utf-8")
     killed: list[int] = []
     monkeypatch.setattr(launcher.os, "kill", lambda pid, sig: killed.append(pid))
-    lines: list[str] = []
-    assert launcher.down(config.defaults(), out=lines.append) == 0
+    assert cli.main(["dashboard", "--down"]) == 0  # `harness dashboard --down` replaces `harness down`
     assert killed == [123456] and not pid_file.exists()
+
+
+def test_harness_down_removed(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["down"])
+    assert "invalid choice" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [
+    ["dashboard", "--down", "--set-pin"],
+    ["dashboard", "--down", "--no-browser"],
+    ["dashboard", "--down", "--port", "9000"],
+    ["dashboard", "--set-pin", "--foreground"],
+])
+def test_down_and_set_pin_run_alone(argv: list[str], monkeypatch: pytest.MonkeyPatch,
+                                    capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(launcher, "stop_dashboard", lambda cfg, out=print: pytest.fail("must not stop"))
+    monkeypatch.setattr(cli, "set_pin", lambda cfg, ask=None: pytest.fail("must not set a PIN"))
+    assert cli.main(argv) == 2
+    assert "cannot be combined" in capsys.readouterr().err
 
 
 def test_dashboard_command_opens_browser(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from . import config
 
@@ -273,7 +275,19 @@ def cmd_dashboard(args: argparse.Namespace) -> int:
     from .dashboard.app import serve
 
     root = _root(args)
+    if args.down or args.set_pin:
+        others = [f for f, on in (("--down", args.down), ("--set-pin", args.set_pin), ("--port", args.port is not None),
+                                  ("--no-browser", args.no_browser), ("--foreground", args.foreground)) if on]
+        if len(others) > 1:
+            print(f"error: {' and '.join(others)} cannot be combined; --down and --set-pin run alone", file=sys.stderr)
+            return 2
     cfg = config.load(root)
+    if args.down:
+        from .launcher import stop_dashboard
+
+        return stop_dashboard(cfg)
+    if args.set_pin:
+        return set_pin(cfg)
     if args.port:
         cfg["dashboard"]["port"] = args.port
     if not args.foreground:
@@ -286,16 +300,38 @@ def cmd_dashboard(args: argparse.Namespace) -> int:
     return 0
 
 
+def set_pin(cfg: dict[str, Any], ask: Callable[[str], str] | None = None) -> int:
+    """`harness dashboard --set-pin` (D-125): interactive terminal only; current PIN first, then the new one twice."""
+    from . import pin
+
+    if not _interactive():
+        print("refused: `harness dashboard --set-pin` needs an interactive terminal (the owner types the PIN). "
+              "Agents cannot set the owner PIN.", file=sys.stderr)
+        return 2
+    if ask is None:
+        import getpass
+
+        ask = getpass.getpass
+    if pin.exists() and not pin.matches(ask("Current owner PIN: ")):
+        print("the current PIN did not match; nothing changed", file=sys.stderr)
+        return 1
+    new = ask(f"New owner PIN (at least {cfg['plan']['pin_min_chars']} characters): ")
+    if new != ask("Repeat the new PIN: "):
+        print("the two PINs differ; nothing changed", file=sys.stderr)
+        return 1
+    try:
+        pin.set_pin(new, cfg)
+    except ValueError as e:
+        print(f"error: {e}; nothing changed", file=sys.stderr)
+        return 1
+    print(f"owner PIN saved as a salted hash in {pin.path()}")
+    return 0
+
+
 def cmd_up(args: argparse.Namespace) -> int:
     from .launcher import up
 
-    return up(_root(args), init=init_project, claude=not args.no_claude, browser=not args.no_browser)
-
-
-def cmd_down(args: argparse.Namespace) -> int:
-    from .launcher import down
-
-    return down(config.load(_root(args)))
+    return up(_root(args), init=init_project, claude=not args.no_claude)
 
 
 def cmd_projects(args: argparse.Namespace) -> int:
@@ -346,12 +382,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("statusline", help="status line command").set_defaults(fn=cmd_statusline)
     sub.add_parser("mcp", help="run the MCP server on stdio").set_defaults(fn=cmd_mcp)
 
-    u = sub.add_parser("up", help="init if needed, doctor, dashboard in the browser, then the orchestrator")
-    u.add_argument("--no-claude", action="store_true", help="stop after opening the dashboard")
-    u.add_argument("--no-browser", action="store_true", help="do not open a browser")
+    u = sub.add_parser("up", help="init if needed, doctor, background dashboard (no browser), then the orchestrator")
+    u.add_argument("--no-claude", action="store_true", help="stop after starting the dashboard")
     u.set_defaults(fn=cmd_up)
 
-    sub.add_parser("down", help="stop the background dashboard").set_defaults(fn=cmd_down)
 
     pj = sub.add_parser("projects", help="list, add or remove projects shown on the all-projects dashboard")
     pj.add_argument("action", nargs="?", choices=["list", "add", "remove"])
@@ -362,6 +396,8 @@ def build_parser() -> argparse.ArgumentParser:
     db_.add_argument("--port", type=int)
     db_.add_argument("--no-browser", action="store_true", help="start it but do not open a browser")
     db_.add_argument("--foreground", action="store_true", help="serve in this terminal instead (Ctrl+C stops)")
+    db_.add_argument("--down", action="store_true", help="stop the background dashboard")
+    db_.add_argument("--set-pin", action="store_true", help="set or change the owner PIN for dashboard approval")
     db_.set_defaults(fn=cmd_dashboard)
 
     s = sub.add_parser("status", help="plan progress")
