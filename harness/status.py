@@ -241,10 +241,10 @@ def get_status(conn: sqlite3.Connection, cfg: dict[str, Any], verbose: bool = Fa
     }
 
 
-def digest(conn: sqlite3.Connection, cfg: dict[str, Any]) -> str:
-    """Compaction digest injected by the SessionStart(compact) hook (ARCHITECTURE §7.5)."""
+def digest(conn: sqlite3.Connection, cfg: dict[str, Any], header: bool = True) -> str:
+    """Status digest injected by the SessionStart hook: after compaction, and at an orchestrator start (§7.5)."""
     s = get_status(conn, cfg)
-    lines = ["[harness] Status after context compaction — state lives in the harness, not in this conversation."]
+    lines = ["[harness] Status after context compaction — state lives in the harness, not in this conversation."] if header else []
     if not s.get("plan"):
         lines.append("No plan yet. Dispatch the planner (ROLE: plan) with the owner's goal.")
     else:

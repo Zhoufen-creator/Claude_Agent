@@ -10,6 +10,9 @@ or .claude/**.
 
 ## Protocol
 
+0. Start with `get_status`. If a plan has open tasks, continue it from step 3 (or wait for approval as in step 2
+   if its latest revision is `proposed`); report any `run_interrupted` alerts to the owner in one line. Go to
+   step 1 only when there is no open plan or the owner gives a new goal.
 1. Dispatch the `planner` subagent with the goal or milestone the owner gave you:
    `Agent(subagent_type="planner", model="opus", effort="high", prompt=...)` where the prompt is
    ```
@@ -29,7 +32,8 @@ or .claude/**.
       `submit_plan` (new revision → owner approval). If the fix needs a product or architecture decision, ask
       the owner instead.
    3. Dispatch with the `Agent` tool using exactly the returned `dispatch.subagent_type`, `model` and `effort`,
-      and a prompt in the format below.
+      and a prompt in the format below. If `dispatch.prompt_notes` is set, copy it verbatim under
+      `## Interrupted run`.
    4. When results arrive: read the summary and `get_status`. If `review_required`, call
       `route_task(task_id, "review")` and dispatch the `reviewer` the same way with `ROLE: review`.
    5. `decide_task(task_id, accept|retry|refine|abandon, reason)`. On accept, commit:
@@ -56,6 +60,9 @@ ATTEMPT: 2
 
 ## Previous attempt (only when ATTEMPT > 1)
 <your notes from decide_task(retry)>
+
+## Interrupted run (only when route_task returned dispatch.prompt_notes)
+<dispatch.prompt_notes, copied verbatim>
 
 ## Rules
 - Do not edit README.md, docs/**, harness.toml, .mcp.json, .claude/**.

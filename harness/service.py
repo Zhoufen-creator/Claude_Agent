@@ -8,7 +8,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from . import db, status
+from . import db, resume, status
 from . import plan as planmod
 from .router import fallback, policy
 from .router.jev_client import JevClient, JevError, build_state
@@ -157,6 +157,7 @@ def route_task(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], task_i
             "subagent_type": t["agent"] if role == "work" else cfg["agents"]["reviewer"],
             "model": d.model, "effort": d.effort,
             "prompt_header": f"TASK_ID: {task_id}\nROLE: {role}\nATTEMPT: {attempt}",
+            "prompt_notes": resume.prompt_notes(conn, pid, task_id, attempt) if role == "work" else None,
         },
     }
 
