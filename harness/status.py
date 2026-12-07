@@ -7,7 +7,7 @@ import sqlite3
 from datetime import datetime
 from typing import Any
 
-from . import db
+from . import db, owner
 from . import plan as planmod
 
 ACTIVE_RUN = ("dispatched", "running")
@@ -199,7 +199,7 @@ def get_status(conn: sqlite3.Connection, cfg: dict[str, Any], verbose: bool = Fa
     pid = planmod.current_plan_id(conn)
     if not pid:
         return {"plan": None, "message": "no plan yet: dispatch the planner (ROLE: plan) to create one",
-                "budget": budget(conn, cfg, None), "alerts": alerts(conn)}
+                "budget": budget(conn, cfg, None), "alerts": alerts(conn), **owner_part(conn)}
     rev = planmod.latest_revision(conn, pid)
     appr = planmod.approved_revision(conn, pid)
     assert rev is not None
@@ -238,7 +238,26 @@ def get_status(conn: sqlite3.Connection, cfg: dict[str, Any], verbose: bool = Fa
         "running": running,
         "tasks": out_tasks,
         "alerts": alerts(conn),
+        **owner_part(conn),
     }
+
+
+def owner_part(conn: sqlite3.Connection) -> dict[str, Any]:
+    """D-126: messages the owner sent that the orchestrator has not acknowledged, and its unanswered questions."""
+    return {"owner_messages": owner.unseen(conn), "open_questions": owner.open_questions(conn)}
+
+
+def owner_lines(conn: sqlite3.Connection, width: int = 300) -> list[str]:
+    """Digest lines for owner messages not yet seen and open questions (FR-CHAN-2)."""
+    out = []
+    for m in owner.unseen(conn):
+        body = " ".join(m["body"].split())
+        out.append(f"Owner message {m['id']} ({m['kind']}, not acknowledged): "
+                   f"{body[:width]}{'…' if len(body) > width else ''} -> act on it, then get_status with ack [{m['id']}]")
+    q = owner.open_questions(conn)
+    if q:
+        out.append(f"Open questions to the owner: {', '.join(str(x['id']) for x in q)} (waiting for answers on the dashboard)")
+    return out
 
 
 def digest(conn: sqlite3.Connection, cfg: dict[str, Any], header: bool = True) -> str:
@@ -257,6 +276,7 @@ def digest(conn: sqlite3.Connection, cfg: dict[str, Any], header: bool = True) -
     lines.append(f"Budget: 5h {b['five_hour_pct']}% · weekly {b['weekly_pct']}% · plan share {b['plan_weekly_share']}"
                  + (f" · STOP: {b['stop']}" if b["stop"] else "")
                  + ("".join(f" · warn: {w}" for w in b["warnings"])))
+    lines.extend(owner_lines(conn))
     for a in s["alerts"][:3]:
         lines.append(f"Alert [{a['level']}] {a['kind']}: {a['message']}")
     lines.append("Protocol: get_status -> route_task -> Agent(subagent_type, model, effort exactly as routed, prompt "

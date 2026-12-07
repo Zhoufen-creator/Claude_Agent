@@ -106,7 +106,11 @@ def test_startup_prints_nothing_without_open_plan(project: Path, cfg, conn) -> N
     pid = submit_and_approve(conn, project, cfg, make_plan(card("T-001")))
     service.decide_task(conn, project, cfg, "T-001", "abandon", "not needed any more")
     assert status.task(conn, pid, "T-001")["effective_status"] == "abandoned"
-    assert start(project) is None  # plan closed
+    # the CLI approval queued a plan_decided message (D-127): printed until the orchestrator acknowledges it
+    pending = start(project)
+    assert pending and "Owner message 1" in pending
+    service.get_status(conn, cfg, ack=[1])
+    assert start(project) is None  # plan closed, nothing unacknowledged
 
 
 def test_startup_digest_when_plan_awaits_approval(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]

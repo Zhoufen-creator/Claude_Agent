@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = "2"  # 2: plans.decided_via (D-125)
+SCHEMA_VERSION = "3"  # 2: plans.decided_via (D-125); 3: owner_messages (D-126)
 
 # Deviations from ARCHITECTURE §9 (reported in reports/M1-report.md):
 #  runs.protected_snapshot  - hashes of protected files at dispatch, used by docs_unchanged
@@ -99,6 +99,19 @@ CREATE TABLE IF NOT EXISTS alerts (
   id INTEGER PRIMARY KEY, ts TEXT NOT NULL, level TEXT NOT NULL,
   kind TEXT NOT NULL, task_id TEXT, message TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS owner_messages (
+  id INTEGER PRIMARY KEY, ts TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  plan_id TEXT, revision INTEGER, task_id TEXT,
+  reply_to INTEGER REFERENCES owner_messages(id),
+  body TEXT NOT NULL,
+  options_json TEXT,
+  status TEXT NOT NULL,
+  sent_at TEXT, seen_at TEXT
+);
+CREATE INDEX IF NOT EXISTS owner_messages_status ON owner_messages(direction, status);
 """
 
 

@@ -10,17 +10,20 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import config, db, service
+from . import channel, config, db, service
+
+BASE_INSTRUCTIONS = ("Claude Code Harness: plan state, routing and evaluation live here. Use get_status to read "
+                     "state, route_task before every Agent dispatch, decide_task after results, ask_owner for "
+                     "questions to the owner. Plans need owner approval (dashboard review page or harness plan "
+                     "approve), which no tool can do.")
 
 
-def build_server(root: Path) -> Any:
+def build_server(root: Path, channel_on: bool = False) -> Any:
     from mcp.server.mcpserver import MCPServer
 
     server = MCPServer(
         "harness",
-        instructions=("Claude Code Harness: plan state, routing and evaluation live here. Use get_status to read state, "
-                      "route_task before every Agent dispatch, decide_task after results. Plans need owner approval "
-                      "(harness plan approve), which no tool can do."),
+        instructions=BASE_INSTRUCTIONS + (" " + channel.INSTRUCTIONS if channel_on else ""),
     )
 
     def _run(fn: Any, *args: Any, **kwargs: Any) -> str:
@@ -40,10 +43,18 @@ def build_server(root: Path) -> Any:
         return _run(lambda conn, cfg: service.submit_plan(conn, root, cfg, plan, new_plan=new_plan))
 
     @server.tool()
-    def get_status(verbose: bool = False) -> str:
-        """Current plan, approval state, task statuses, ready/running tasks, budget and alerts.
-        verbose=true adds task cards and routing signals."""
-        return _run(lambda conn, cfg: service.get_status(conn, cfg, verbose))
+    def get_status(verbose: bool = False, ack: list[int] | None = None) -> str:
+        """Current plan, approval state, task statuses, ready/running tasks, budget, alerts, owner_messages (sent
+        from the dashboard, not yet acknowledged) and open_questions. ack: ids of owner messages you received;
+        pass them before acting on a harness channel event. verbose=true adds task cards and routing signals."""
+        return _run(lambda conn, cfg: service.get_status(conn, cfg, verbose, ack))
+
+    @server.tool()
+    def ask_owner(kind: str, question: str, task_id: str | None = None, options: list[str] | None = None) -> str:
+        """Put a question on the owner's dashboard inbox. kind: plan_questions | usage_limit | max_attempts |
+        blocked | other. Several related questions go in one call as a numbered list; options: up to 6 answer
+        choices. Then end your turn: the answer arrives as a harness channel event or in the terminal."""
+        return _run(lambda conn, cfg: service.ask_owner(conn, cfg, kind, question, task_id, options))
 
     @server.tool()
     def route_task(task_id: str, role: str, override: dict[str, Any] | None = None) -> str:
@@ -69,7 +80,36 @@ def build_server(root: Path) -> Any:
     return server
 
 
+async def serve_stdio(root: Path, channel_on: bool) -> None:
+    """stdio server; with the channel on, also declare the capability and run the delivery pump (D-126)."""
+    import anyio
+    from mcp.server.stdio import stdio_server
+    from mcp.types import NotificationParams
+
+    server = build_server(root, channel_on)
+    low = server._lowlevel_server  # the high-level API has no hook for experimental capabilities
+    ready = anyio.Event()
+
+    async def on_initialized(ctx: Any, params: Any) -> None:
+        ready.set()
+
+    low.add_notification_handler("notifications/initialized", NotificationParams, on_initialized)
+    opts = low.create_initialization_options(experimental_capabilities=channel.capabilities(channel_on))
+    async with stdio_server() as (read_stream, write_stream):
+        async with anyio.create_task_group() as tg:
+            if channel_on:
+                tg.start_soon(channel.pump, root, write_stream, ready)
+            await low.run(read_stream, write_stream, opts)
+            tg.cancel_scope.cancel()
+
+
 def main(project: str | None = None) -> int:
+    import anyio
+
     root = Path(project).resolve() if project else config.find_root()
-    build_server(root).run("stdio")
+    try:
+        cfg = config.load(root)
+    except config.ConfigError:
+        cfg = config.defaults()
+    anyio.run(serve_stdio, root, channel.active(cfg))
     return 0

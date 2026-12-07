@@ -223,7 +223,8 @@ def submit(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_obj: 
         "revision": revision,
         "status": PROPOSED,
         "task_count": len(plan_obj["tasks"]),
-        "next": f"ask the owner to run: harness plan approve {plan_id}",
+        "next": f"tell the owner the plan is ready for review on the dashboard (or harness plan approve {plan_id}), "
+                "then end your turn",
     }
 
 
@@ -233,8 +234,29 @@ def _card_key(card: dict[str, Any]) -> str:
     return json.dumps(c, sort_keys=True)
 
 
+WHERE = {"dashboard": "on the dashboard", "cli": "with harness plan in the terminal"}
+
+
+def decision_body(plan_id: str, revision: int, action: str, reason: str = "", via: str = "dashboard") -> str:
+    """Body of the `plan_decided` owner message (D-126; the CLI adds it too, D-127)."""
+    where = WHERE.get(via, via)
+    if action == "approve":
+        return (f"The owner approved plan {plan_id} revision {revision} {where}. Call get_status and start "
+                "the work.")
+    return (f"The owner rejected plan {plan_id} revision {revision} {where}. Re-dispatch the planner "
+            f"(MODE: replan) with this reason:\n{reason}")
+
+
+def _notify(conn: sqlite3.Connection, plan_id: str, revision: int, body: str) -> int:
+    """One `plan_decided` owner message for the orchestrator, inside the decision's transaction (D-126)."""
+    from . import owner
+
+    return owner.add_to_orchestrator(conn, "plan_decided", body, plan_id=plan_id, revision=revision)
+
+
 def approve(conn: sqlite3.Connection, root: Path, plan_id: str, via: str = "cli") -> dict[str, Any]:
-    """Owner approval; `via` (cli | dashboard) is stored in plans.decided_via (D-125)."""
+    """Owner approval; `via` (cli | dashboard) is stored in plans.decided_via (D-125). Both channels add the
+    `plan_decided` message for the orchestrator in the same transaction (D-126, D-127)."""
     rev = latest_revision(conn, plan_id)
     if rev is None:
         raise ValueError(f"unknown plan {plan_id}")
@@ -247,8 +269,9 @@ def approve(conn: sqlite3.Connection, root: Path, plan_id: str, via: str = "cli"
         conn.execute("UPDATE plans SET status = ?, decided_at = ?, decided_via = ? WHERE plan_id = ? AND revision = ?",
                      (APPROVED, db.now(), via, plan_id, rev["revision"]))
         _sync_tasks(conn, plan_id, rev["revision"], plan_obj)
+        mid = _notify(conn, plan_id, rev["revision"], decision_body(plan_id, rev["revision"], "approve", via=via))
     export(conn, root)
-    return {"plan_id": plan_id, "revision": rev["revision"], "status": APPROVED}
+    return {"plan_id": plan_id, "revision": rev["revision"], "status": APPROVED, "message_id": mid}
 
 
 def _sync_tasks(conn: sqlite3.Connection, plan_id: str, revision: int, plan_obj: dict[str, Any]) -> None:
@@ -285,6 +308,7 @@ def _sync_tasks(conn: sqlite3.Connection, plan_id: str, revision: int, plan_obj:
 
 
 def reject(conn: sqlite3.Connection, root: Path, plan_id: str, reason: str, via: str = "cli") -> dict[str, Any]:
+    """Owner rejection; adds the `plan_decided` message in the same transaction, whichever channel (D-127)."""
     rev = latest_revision(conn, plan_id)
     if rev is None:
         raise ValueError(f"unknown plan {plan_id}")
@@ -295,8 +319,11 @@ def reject(conn: sqlite3.Connection, root: Path, plan_id: str, reason: str, via:
     with db.tx(conn):
         conn.execute("UPDATE plans SET status = ?, decided_at = ?, reject_reason = ?, decided_via = ?"
                      " WHERE plan_id = ? AND revision = ?", (REJECTED, db.now(), reason, via, plan_id, rev["revision"]))
+        mid = _notify(conn, plan_id, rev["revision"],
+                      decision_body(plan_id, rev["revision"], "reject", reason, via=via))
     export(conn, root)
-    return {"plan_id": plan_id, "revision": rev["revision"], "status": REJECTED, "reason": reason}
+    return {"plan_id": plan_id, "revision": rev["revision"], "status": REJECTED, "reason": reason,
+            "message_id": mid}
 
 
 def diff(old: dict[str, Any] | None, new: dict[str, Any]) -> list[str]:

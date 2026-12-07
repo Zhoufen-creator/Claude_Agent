@@ -80,10 +80,18 @@ def plan_in_progress(conn: sqlite3.Connection) -> str | None:
 
 
 def startup_text(conn: sqlite3.Connection, cfg: dict[str, Any], moved: list[dict[str, Any]]) -> str | None:
-    """Digest printed at an orchestrator start when a plan is in progress (§7.5); None otherwise."""
+    """Digest printed at an orchestrator start when a plan is in progress (§7.5), or when owner messages are not
+    acknowledged yet (FR-CHAN-2); None otherwise."""
     pid = plan_in_progress(conn)
     if not pid:
-        return None
+        try:
+            pending_owner = status.owner_lines(conn)
+        except sqlite3.OperationalError:
+            pending_owner = []
+        if not pending_owner:
+            return None
+        return "\n".join(["[harness] The owner sent messages from the dashboard: act on them, then call get_status "
+                          "with ack."] + pending_owner)
     first = (f"[harness] Plan {pid} is in progress: call get_status and continue it; do not dispatch the planner "
              "unless the owner gives a new goal.")
     lines = [first]

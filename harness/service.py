@@ -8,7 +8,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from . import db, resume, status
+from . import db, owner, resume, status
 from . import plan as planmod
 from .router import fallback, policy
 from .router.jev_client import JevClient, JevError, build_state
@@ -27,7 +27,7 @@ def _approved_plan(conn: sqlite3.Connection) -> tuple[str | None, dict[str, Any]
     if rev["status"] != planmod.APPROVED:
         hint = (f"revision {rev['revision']} was rejected: {rev['reject_reason']}; re-dispatch the planner with this reason"
                 if rev["status"] == planmod.REJECTED else
-                f"ask the owner to run: harness plan approve {pid}")
+                f"the owner reviews it on the dashboard (or harness plan approve {pid}); end your turn and wait")
         return None, err("plan_not_approved", f"plan {pid} revision {rev['revision']} is {rev['status']}; {hint}")
     return pid, None
 
@@ -40,8 +40,18 @@ def submit_plan(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_
     return planmod.submit(conn, root, cfg, plan_obj, new_plan=new_plan)
 
 
-def get_status(conn: sqlite3.Connection, cfg: dict[str, Any], verbose: bool = False) -> dict[str, Any]:
+def get_status(conn: sqlite3.Connection, cfg: dict[str, Any], verbose: bool = False,
+               ack: list[Any] | None = None) -> dict[str, Any]:
+    """`ack`: ids of owner messages the orchestrator received; they become `seen` first (D-126)."""
+    if ack:
+        owner.ack(conn, list(ack))
+    owner.check_unseen(conn, cfg)
     return status.get_status(conn, cfg, verbose)
+
+
+def ask_owner(conn: sqlite3.Connection, cfg: dict[str, Any], kind: str, question: str, task_id: str | None = None,
+              options: list[str] | None = None) -> dict[str, Any]:
+    return owner.ask(conn, cfg, kind, question, task_id, options)
 
 
 # ---------------------------------------------------------------- route_task

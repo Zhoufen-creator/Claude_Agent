@@ -97,7 +97,8 @@ def cmd_plan_approve(args: argparse.Namespace) -> int:
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    print(f"approved {out['plan_id']} revision {out['revision']}")
+    print(f"approved {out['plan_id']} revision {out['revision']}; the orchestrator is told through owner message "
+          f"{out['message_id']} (D-127)")
     return 0
 
 
@@ -115,6 +116,7 @@ def cmd_plan_reject(args: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
     print(f"rejected {out['plan_id']} revision {out['revision']}: {out['reason']}")
+    print(f"the orchestrator is told through owner message {out['message_id']} (D-127)")
     return 0
 
 

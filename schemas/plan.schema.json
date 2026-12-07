@@ -8,6 +8,7 @@
     "goal": { "type": "string", "minLength": 10, "maxLength": 500 },
     "source_docs": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
     "milestone": { "type": "string" },
+    "owner_notes": { "type": "string", "maxLength": 2000, "description": "Risks and what the owner should check before approving; shown on the review page (D-126)" },
     "tasks": {
       "type": "array", "minItems": 1, "maxItems": 50,
       "items": {
