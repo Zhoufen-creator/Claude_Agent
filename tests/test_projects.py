@@ -143,13 +143,15 @@ def test_up_runs_everything(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(launcher, "ensure_dashboard", lambda root, cfg: (True, "dashboard ok"))
     monkeypatch.setattr(launcher, "open_browser", lambda target, browser: pytest.fail("harness up opens no browser"))
     monkeypatch.setattr(launcher, "which", lambda name: "claude.exe")
-    monkeypatch.setattr(launcher.subprocess, "call", lambda argv, cwd: calls.setdefault("claude", (argv, cwd)) and 0)
+    monkeypatch.setattr(launcher.subprocess, "call",
+                        lambda argv, cwd, env=None: calls.setdefault("claude", (argv, cwd)) and 0)
     lines: list[str] = []
     assert launcher.up(p, init=cli.init_project, out=lines.append) == 0
     assert (p / "harness.toml").exists() and calls["doctor"] is True
     pid = registry.find(str(p), config.load(p))["id"]
     assert any(line.startswith(f"dashboard: http://127.0.0.1:8765/projects/{pid}") for line in lines)  # URL printed
-    assert calls["claude"] == (["claude.exe", "--agent", "orchestrator"], p)
+    assert calls["claude"] == (["claude.exe", "--agent", "orchestrator", "--dangerously-load-development-channels",
+                                "server:harness"], p)  # channel.enabled = true in the template (D-126)
 
 
 def test_up_stops_on_doctor_fail_and_non_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

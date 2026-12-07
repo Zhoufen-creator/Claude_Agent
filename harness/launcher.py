@@ -1,8 +1,9 @@
 """`harness up`: one command to start work in a project.
 
 Steps: install harness files if missing, `doctor --offline` (stops on FAIL; offline so no Jev quota is spent),
-register the project, start the all-projects dashboard in the background unless it already answers, open it in the
-browser from `dashboard.browser`, then run `claude --agent orchestrator` in this terminal.
+register the project, start the all-projects dashboard in the background unless it already answers and print its
+URL (no browser, D-121 revised), then run `claude --agent orchestrator` in this terminal (with the owner channel flag
+and `HARNESS_CHANNEL=1` when `channel.enabled`, D-126).
 """
 
 from __future__ import annotations
@@ -15,11 +16,11 @@ import time
 import urllib.error
 import urllib.request
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from . import config, registry
+from . import channel, config, registry
 from .dashboard.app import APP_ID, PID_NAME, url
 from .platform import which
 
@@ -129,8 +130,24 @@ def up(root: Path, *, init: Callable[[Path], list[str]], claude: bool = True,
     if not exe:
         out("claude not found on PATH; install Claude Code, then run: claude --agent orchestrator")
         return 1
+    args, env = claude_command(exe, cfg)
+    if env is not None:
+        out('owner channel on: Claude Code asks once to confirm development channels; choose '
+            '"I am using this for local development" (D-126)')
     out(f"\nstarting the orchestrator in {root} (exit Claude Code to return here)\n")
-    return subprocess.call([exe, "--agent", "orchestrator"], cwd=root)
+    return subprocess.call(args, cwd=root, env=env)
+
+
+def claude_command(exe: str, cfg: dict[str, Any], base_env: Mapping[str, str] | None = None
+                   ) -> tuple[list[str], dict[str, str] | None]:
+    """The orchestrator command line and, with `channel.enabled`, its environment: `HARNESS_CHANNEL=1` for that
+    process only (and the MCP servers it spawns), never in the user environment (ARCHITECTURE §10.3, §10.6)."""
+    args = [exe, "--agent", "orchestrator"]
+    if not cfg["channel"]["enabled"]:
+        return args, None
+    env = dict(os.environ if base_env is None else base_env)
+    env[channel.ENV] = "1"
+    return args + ["--dangerously-load-development-channels", "server:harness"], env
 
 
 def stop_dashboard(cfg: dict[str, Any], out: Callable[[str], None] = print) -> int:

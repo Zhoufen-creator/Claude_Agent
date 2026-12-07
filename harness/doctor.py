@@ -7,12 +7,13 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from . import config, db
 from . import platform as plat
-from .compat import MIN_CLAUDE_CODE_VERSION
+from .compat import MIN_CLAUDE_CODE_VERSION, MIN_CLAUDE_CODE_VERSION_CHANNEL
 
 KNOWN_FRONTMATTER = {"name", "description", "tools", "disallowedTools", "model", "effort", "maxTurns", "skills",
                      "permissionMode", "color", "mcpServers", "hooks", "memory", "background", "isolation"}
@@ -113,6 +114,7 @@ def _has_hook(settings: dict[str, Any], event: str, name: str, matcher: str | No
 def run(root: Path, offline: bool = False) -> Report:
     r = Report()
     # 1. Claude Code version
+    v: tuple[int, ...] | None = None
     try:
         exe = plat.which("claude")
         out = subprocess.run([exe or "claude", "--version"], capture_output=True, text=True, timeout=20).stdout
@@ -275,7 +277,115 @@ def run(root: Path, offline: bool = False) -> Report:
 
     # 13. owner PIN for dashboard approval (D-125)
     check_owner_pin(r, cfg)
+    # 14. owner channel (D-126)
+    check_channel(r, cfg, settings, version=v, disabled=mcp_disabled_sources(root))
     return r
+
+
+def user_env_value(name: str) -> str | None:
+    """A variable from the persistent user/system environment (Windows registry), else from this process."""
+    if sys.platform == "win32":
+        import winreg
+
+        for hive, key in ((winreg.HKEY_CURRENT_USER, "Environment"),
+                          (winreg.HKEY_LOCAL_MACHINE,
+                           r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
+            try:
+                with winreg.OpenKey(hive, key) as k:
+                    value, _ = winreg.QueryValueEx(k, name)
+                    return str(value)
+            except OSError:
+                continue
+        return None
+    return os.environ.get(name)
+
+
+SERVER = "harness"  # the name of the harness server in .mcp.json
+
+
+def _vstr(v: tuple[int, ...]) -> str:
+    return ".".join(map(str, v))
+
+
+def claude_config_files(root: Path) -> list[tuple[str, Path]]:
+    """Files where Claude Code may store the project's `.mcp.json` server choices, with a label for messages.
+
+    Verified on 2.1.337 (M7.1): the "New MCP server found" dialog writes `enabledMcpjsonServers` or
+    `disabledMcpjsonServers` to the project's `.claude/settings.local.json`; `claude mcp reset-project-choices` empties
+    it. The same keys exist in the user settings and per project in `~/.claude.json` (older releases)."""
+    cfg_dir = os.environ.get("CLAUDE_CONFIG_DIR")
+    user_dir = Path(cfg_dir) if cfg_dir else Path.home() / ".claude"
+    global_file = Path(cfg_dir) / ".claude.json" if cfg_dir else Path.home() / ".claude.json"
+    return [(".claude/settings.local.json", root / ".claude" / "settings.local.json"),
+            (".claude/settings.json", root / ".claude" / "settings.json"),
+            ("user settings", user_dir / "settings.json"),
+            ("~/.claude.json (this project)", global_file)]
+
+
+def _project_entry(data: dict[str, Any], root: Path) -> dict[str, Any]:
+    """This project's entry in ~/.claude.json `projects` (keys are absolute paths with either slash)."""
+    want = str(root.resolve()).replace("\\", "/").rstrip("/").lower()
+    for key, entry in (data.get("projects") or {}).items():
+        if str(key).replace("\\", "/").rstrip("/").lower() == want and isinstance(entry, dict):
+            return entry
+    return {}
+
+
+def mcp_disabled_sources(root: Path, files: list[tuple[str, Path]] | None = None) -> list[str]:
+    """Labels of the Claude Code config files that disable the harness server for this project (D-127).
+
+    Only the two server-choice keys are read; nothing else from these files is kept or printed."""
+    out = []
+    for label, path in files if files is not None else claude_config_files(root):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        if label.startswith("~/.claude.json"):
+            data = _project_entry(data, root)
+        if SERVER in (data.get("disabledMcpjsonServers") or []):
+            out.append(label)
+    return out
+
+
+def check_channel(r: Report, cfg: dict[str, Any], settings: dict[str, Any],
+                  env_value: Callable[[str], str | None] = user_env_value, *,
+                  version: tuple[int, ...] | None = None, disabled: list[str] | None = None) -> None:
+    """INTEGRATION §1.6 item 14: settings for the owner channel, the harness server not disabled for the project,
+    the Claude Code version the channel was verified on, and no HARNESS_CHANNEL in the user environment."""
+    from . import channel
+
+    if not cfg.get("channel", {}).get("enabled"):
+        r.add("OK", "owner channel", "off (channel.enabled = false): owner decisions reach Claude Code through "
+                                     "get_status and the terminal")
+        return
+    missing = []
+    if (settings.get("env") or {}).get("MCP_PROTOCOL_NEGOTIATION") != "legacy":
+        missing.append("env MCP_PROTOCOL_NEGOTIATION=legacy")
+    if not _has_hook(settings, "Notification", "record"):
+        missing.append("Notification hook (harness hook record)")
+    if missing:
+        r.add("FAIL", "owner channel", ".claude/settings.json lacks " + ", ".join(missing) + " (run harness init "
+                                       "in a fresh copy, or add them as in the template)")
+    else:
+        r.add("OK", "owner channel", "settings ready (legacy MCP negotiation, Notification hook)")
+    if disabled:
+        r.add("FAIL", "owner channel", f"the {SERVER} MCP server is disabled for this project (\"Continue without "
+                                       f"using this MCP server\", stored in {', '.join(disabled)}): no harness tools "
+                                       "and no channel. Fix: run `claude mcp reset-project-choices` in the project "
+                                       "folder (or remove harness from disabledMcpjsonServers there)")
+    if version and version < MIN_CLAUDE_CODE_VERSION_CHANNEL:
+        r.add("WARN", "owner channel", f"Claude Code {_vstr(version)} is older than "
+                                       f"{_vstr(MIN_CLAUDE_CODE_VERSION_CHANNEL)}, the only version the channel was "
+                                       "verified on: dashboard decisions may not wake the orchestrator; they still "
+                                       "arrive through get_status (update Claude Code, or set channel.enabled = false)")
+    if env_value(channel.ENV):
+        r.add("WARN", "owner channel", f"{channel.ENV} is set in the user environment: every Claude Code session in "
+                                       "this project would receive owner messages; remove it (harness up sets it "
+                                       "for its own session)")
+    r.add("INFO", "owner channel", "owner messages reach Claude Code only in sessions started with `harness up`")
 
 
 def check_owner_pin(r: Report, cfg: dict[str, Any]) -> None:

@@ -122,6 +122,10 @@ def validate(cfg: Config) -> list[str]:
         ("plan.pin_lockout_s", cfg.get("plan", {}).get("pin_lockout_s"), 0),
         ("plan.session_idle_s", cfg.get("plan", {}).get("session_idle_s"), 1),
         ("plan.session_max_s", cfg.get("plan", {}).get("session_max_s"), 1),
+        ("dashboard.owner_rows", cfg.get("dashboard", {}).get("owner_rows"), 1),
+        ("channel.poll_ms", cfg.get("channel", {}).get("poll_ms"), 1),
+        ("channel.ack_timeout_s", cfg.get("channel", {}).get("ack_timeout_s"), 1),
+        ("channel.max_message_chars", cfg.get("channel", {}).get("max_message_chars"), 1),
     ):
         if not _is_int(value) or value < minimum:
             p.append(f"{key} must be an integer >= {minimum}")
@@ -130,6 +134,8 @@ def validate(cfg: Config) -> list[str]:
         p.append("plan.session_idle_s must not exceed plan.session_max_s")
     if cfg.get("dashboard", {}).get("host") not in ("127.0.0.1", "localhost", "::1"):
         p.append("dashboard.host must be a loopback address (NFR-1)")
+    if not isinstance(cfg.get("channel", {}).get("enabled"), bool):
+        p.append("channel.enabled must be true or false")
     if cfg.get("dashboard", {}).get("browser") not in BROWSERS:
         p.append(f"dashboard.browser must be one of {', '.join(BROWSERS)}")
     return p

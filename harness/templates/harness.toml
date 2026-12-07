@@ -74,6 +74,12 @@ session_idle_s = 14400                # D-125 revised: dashboard login lasts 4 h
 session_max_s = 43200                 # ... and at most 12 h in total
 pin_scrypt = { n = 16384, r = 8, p = 1, salt_bytes = 16 }   # owner_pin.json hash parameters (stored with the hash)
 
+[channel]                             # D-126; owner messages pushed into the orchestrator session (ARCHITECTURE §10.6)
+enabled = true                        # needs spike S7; false = terminal only, as in v0.9
+poll_ms = 1000                        # how often the MCP server looks for undelivered owner messages
+ack_timeout_s = 120                   # dashboard warns when a message is not acknowledged in time
+max_message_chars = 4000              # longer review reasons or answers are refused on the page
+
 [limits]
 max_parallel_writers = 1
 max_parallel_readers = 2              # Pro: avoid bursts that drain the 5-hour window
@@ -114,7 +120,8 @@ browser = "edge"                      # `harness dashboard` opens it in: edge | 
 active_window_s = 300                 # all-projects page marks a project active if it recorded an event this recently
 start_timeout_s = 15                  # `harness up` waits this long for a background dashboard to answer
 start_poll_s = 0.25
-page_token_ttl_s = 1800              # approval form tokens: single use, held in server memory (D-125)
+page_token_ttl_s = 1800              # review and inbox form tokens: single use, held in server memory (D-125)
+owner_rows = 20                      # inbox and review pages list this many recent owner messages (D-126)
 
 [recording]
 max_payload_chars = 4000
