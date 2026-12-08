@@ -112,10 +112,16 @@ def save_report(root: Path, run: dict[str, Any], payload: dict[str, Any]) -> Non
     Each stop overwrites the file, so the reply after the last fix round wins. Only writer runs are saved: a
     reviewer shares the task/attempt path and would overwrite the report it judged.
     """
+    path = checks.report_path(root, run["task_id"], run["attempt"])
     msg = payload.get("last_assistant_message")
     if not isinstance(msg, str) or not msg.strip():
+        # the stop payload has no reply (the final turn was a tool call): use the newest assistant text in the
+        # transcript; if there is none, drop the earlier report so an old one cannot pass this stop's check
+        t = plat.subagent_transcript(payload)
+        msg = plat.last_assistant_text(t) if t and t.exists() else None
+    if not isinstance(msg, str) or not msg.strip():
+        path.unlink(missing_ok=True)
         return
-    path = checks.report_path(root, run["task_id"], run["attempt"])
     path.parent.mkdir(parents=True, exist_ok=True)
     header = f"<!-- {run['task_id']} attempt {run['attempt']} · {run['agent_type']} · {run['model']}/{run['effort']} -->\n"
     path.write_text(header + msg.strip() + "\n", encoding="utf-8")

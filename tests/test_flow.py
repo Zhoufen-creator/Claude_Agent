@@ -289,3 +289,36 @@ def test_invalid_report_blocks_with_format(project: Path, cfg, conn) -> None:  #
     assert "## Result: done | partial | blocked" in resp["reason"]
     assert stop(project, "agent-a", "implementer", tr, REPORT) is None
     assert status.task(conn, pid, "T-001")["effective_status"] == "awaiting_decision"
+
+
+def test_report_taken_from_transcript_when_stop_has_no_reply(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
+    """The final turn was a tool call: the stop payload has no reply, but the report is in the transcript."""
+    submit_and_approve(conn, project, cfg, make_plan(card("T-001")))
+    d = service.route_task(conn, project, cfg, "T-001", "work")
+    tr = dispatch(project, "T-001", "work", "agent-t", d)
+    report_rec = {"type": "assistant", "message": {"id": "msg_r", "usage": USAGE,
+                                                    "content": [{"type": "text", "text": REPORT}]}}
+    tool_rec = {"type": "assistant", "message": {"id": "msg_t", "usage": USAGE,
+                                                  "content": [{"type": "tool_use", "name": "Bash", "input": {}}]}}
+    with tr.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(report_rec) + chr(10) + json.dumps(tool_rec) + chr(10))
+    assert stop(project, "agent-t", "implementer", tr, "") is None
+    saved = (project / ".harness" / "runs" / "T-001" / "a1" / "report.md").read_text(encoding="utf-8")
+    assert "## Acceptance criteria" in saved and "## Open issues" in saved
+
+
+def test_stale_report_dropped_when_later_stop_has_no_reply(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
+    """Fix round 1 leaves an invalid report and blocks. Fix round 2 has no reply anywhere: the old report must not
+    stay on disk, and the check must block again with 'final reply was empty'."""
+    submit_and_approve(conn, project, cfg, make_plan(card("T-001")))
+    d = service.route_task(conn, project, cfg, "T-001", "work")
+    tr = dispatch(project, "T-001", "work", "agent-s", d)
+    resp = stop(project, "agent-s", "implementer", tr, "Done, everything works.")
+    assert resp["decision"] == "block"
+    report = project / ".harness" / "runs" / "T-001" / "a1" / "report.md"
+    assert report.exists()
+    empty = tr.read_text(encoding="utf-8").replace('"text": "x"', '"text": ""')
+    tr.write_text(empty, encoding="utf-8")
+    resp = stop(project, "agent-s", "implementer", tr, "")
+    assert resp["decision"] == "block" and "your final reply was empty" in resp["reason"]
+    assert not report.exists()

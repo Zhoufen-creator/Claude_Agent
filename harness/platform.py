@@ -156,6 +156,26 @@ def read_jsonl(path: Path) -> Iterable[dict[str, Any]]:
         return
 
 
+def last_assistant_text(transcript: Path) -> str | None:
+    """Text of the newest assistant record that has text blocks. Fallback for the writer's report when the stop
+    payload carries no `last_assistant_message` (the final turn was a tool call), so the report is not lost."""
+    found = None
+    for rec in read_jsonl(transcript):
+        if rec.get("type") != "assistant":
+            continue
+        content = (rec.get("message") or {}).get("content")
+        if isinstance(content, str):
+            texts = [content]
+        elif isinstance(content, list):
+            texts = [c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"]
+        else:
+            texts = []
+        joined = "\n".join(t for t in texts if t and t.strip())
+        if joined.strip():
+            found = joined
+    return found
+
+
 def first_user_prompt(transcript: Path) -> str | None:
     """The delegation prompt is the first `type: user` record with string content (spike S2)."""
     for rec in read_jsonl(transcript):
