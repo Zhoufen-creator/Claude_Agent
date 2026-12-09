@@ -143,6 +143,8 @@ def validate(cfg: Config) -> list[str]:
     pr = cfg.get("jev", {}).get("pair_related_min")
     if not isinstance(pr, (int, float)) or isinstance(pr, bool) or not 0 <= pr <= 1:
         p.append("jev.pair_related_min must be a number from 0 to 1")
+    if not isinstance(cfg.get("dispatch", {}).get("inject_context", True), bool):
+        p.append("dispatch.inject_context must be true or false")
     if not isinstance(cfg.get("channel", {}).get("enabled"), bool):
         p.append("channel.enabled must be true or false")
     if cfg.get("dashboard", {}).get("browser") not in BROWSERS:

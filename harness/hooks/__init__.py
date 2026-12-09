@@ -13,6 +13,15 @@ from typing import Any
 HOOKS = ("guard-agent", "trim-check", "record", "subagent-start", "subagent-stop", "session-start")
 
 
+def _read_payload(stdin: Any) -> str:
+    """Claude Code sends the payload as UTF-8. Read bytes and decode them as UTF-8: a text-mode stdin on Windows
+    decodes with the legacy code page (cp1252), which garbles non-ASCII prompts, e.g. Vietnamese cards."""
+    buf = getattr(stdin, "buffer", None)
+    if buf is not None:
+        return buf.read().decode("utf-8", errors="replace")
+    return stdin.read()
+
+
 def _load(payload: dict[str, Any]) -> tuple[Any, Any, Any]:
     from .. import config, db
 
@@ -39,7 +48,7 @@ def _alert_denied(conn: Any, payload: dict[str, Any], out: dict[str, Any]) -> No
 def run(name: str, stdin: Any = None, stdout: Any = None) -> int:
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
-    raw = stdin.read()
+    raw = _read_payload(stdin)
     try:
         payload = json.loads(raw) if raw.strip() else {}
     except json.JSONDecodeError:

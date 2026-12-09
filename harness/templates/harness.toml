@@ -115,6 +115,8 @@ worker_output_lines = 60              # D-129: a worker's own check runs keep on
 context_max_entries = 8               # entries allowed in a card's `context` (plan validation)
 context_max_chars = 12000             # doc text inlined per dispatch; longer sections are cut with a note
 repomap_max_lines = 300               # .harness/repomap.md is cut to this many lines
+inject_context = true                 # false: the guard never rewrites the Agent prompt (auto mode refuses a
+                                      # prompt changed after it was approved)
 
 [summary]                             # D-128: owner-facing card summaries on the dashboard (ARCHITECTURE §10.7)
 enabled = true

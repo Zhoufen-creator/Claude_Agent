@@ -69,6 +69,8 @@ def respond(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: 
     ti = dict(payload.get("tool_input") or {})
     if (ti.get("subagent_type") or "") in cfg["agents"]["free"]:
         return None  # free agents get no Context section
+    if not cfg["dispatch"].get("inject_context", True):
+        return None  # owner turned off prompt rewriting: auto mode refuses an `updatedInput` changed after approval
     prompt = ti.get("prompt") or ""
     try:
         task_id, _role = parse_header(prompt)
