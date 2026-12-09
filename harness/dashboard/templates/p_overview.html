@@ -24,31 +24,18 @@
   {% endfor %}
 </div>
 {% else %}
-<div class="panel">
-  <div class="plan-head">
-    <div>
-      <div class="small muted">Plan {{ p.plan_id }} · revision {{ p.revision }}</div>
-      <div class="goal"><strong>{{ p.goal }}</strong></div>
-      <div class="meta">
-        <span>From docs: {{ p.source_docs | join(', ') or '-' }}</span>
-        {% if p.planner %}<span>Planned by {{ p.planner.model }} ({{ p.planner.effort }} effort)</span>{% endif %}
-        <span>Proposed {{ p.created_at | when }}</span>
-        {% if p.status == 'approved' %}<span>Approved {{ p.decided_at | when }}</span>{% endif %}
-      </div>
-    </div>
-    <div>{% if p.status == 'approved' %}<span class="chip c-done">approved</span>{% elif p.status == 'proposed' %}<span class="chip c-awaiting">waiting for your approval</span>{% else %}<span class="chip c-attention">{{ p.status }}</span>{% endif %}</div>
-  </div>
-  {% if p.status == 'proposed' %}
-  <div class="callout">The planner proposed {{ p.proposed | length }} tasks. <a href="{{ base }}/approval"><strong>Review and approve them</strong></a>
-    with your owner PIN, or in the project folder: <code>harness plan show</code> · <code>harness plan approve {{ p.plan_id }}</code></div>
-  {% elif p.status == 'rejected' %}
-  <div class="callout err">Rejected: {{ p.reject_reason }}</div>
-  {% endif %}
-  {% if d.total %}
-  {{ segbar(d.segments) }}
-  {{ legend(d.segments) }}
-  {% endif %}
+<div class="plan-bar">
+  <span class="mono small muted" title="From docs: {{ p.source_docs | join(', ') or '-' }}{% if p.planner %} · planned by {{ p.planner.model }} ({{ p.planner.effort }}){% endif %} · proposed {{ p.created_at | when }}{% if p.status == 'approved' %} · approved {{ p.decided_at | when }}{% endif %}">{{ p.plan_id }} · r{{ p.revision }}</span>
+  {% if p.status == 'approved' %}<span class="chip c-done">approved</span>{% elif p.status == 'proposed' %}<span class="chip c-awaiting">waiting for approval</span>{% else %}<span class="chip c-attention">{{ p.status }}</span>{% endif %}
+  <span class="goal-line" title="{{ p.goal }}">{{ p.goal }}</span>
+  {% if d.total %}<span class="plan-pct">{{ d.counts.done }}/{{ d.total }} done</span>{% endif %}
 </div>
+{% if d.total %}{{ segbar(d.segments, thin=true) }}{% endif %}
+{% if p.status == 'proposed' %}
+<div class="callout">New plan revision: <a href="{{ base }}/approval"><strong>review and approve</strong></a> · <code>harness plan approve {{ p.plan_id }}</code></div>
+{% elif p.status == 'rejected' %}
+<div class="callout err">Rejected: {{ p.reject_reason }}</div>
+{% endif %}
 
 <div class="tiles">
   <div class="tile"><div class="label">Progress</div><div class="value">{{ d.counts.done }}/{{ d.total }}</div>
@@ -69,12 +56,12 @@
 {% else %}
 <div class="board">
   {% for c in d.columns %}
-  <section class="col {{ c.key }}">
+  <section class="col {{ c.key }}" data-col="{{ c.key }}">
     <div class="col-head"><strong>{{ c.title }}</strong><span class="n">{{ c.cards | length }}</span></div>
-    {% if c.hint %}<div class="col-hint">{{ c.hint }}</div>{% endif %}
     <div class="col-cards">
     {% for t in c.cards %}
-    <a class="card {{ 'live' if t.live else '' }} {{ 'attention' if c.key == 'attention' else '' }}" href="{{ base }}/tasks/{{ t.id }}">
+    <a class="card {{ 'live' if t.live else '' }} {{ 'attention' if c.key == 'attention' else '' }}" href="{{ base }}/tasks/{{ t.id }}"
+       {% if board_moves.get(c.key) %}draggable="true" data-task="{{ t.id }}" data-col="{{ c.key }}" data-status="{{ t.status }}"{% endif %}>
       <div class="id">{{ t.id }}</div>
       <div class="title">{{ t.title }}</div>
       <div class="row"><span class="chip c-{{ c.key }}">{{ t.label }}</span>

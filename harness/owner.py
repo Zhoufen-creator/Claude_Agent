@@ -18,7 +18,7 @@ from . import db
 TO_OWNER = "to_owner"
 TO_ORCHESTRATOR = "to_orchestrator"
 ASK_KINDS = ("plan_questions", "usage_limit", "max_attempts", "blocked", "other")
-SEND_KINDS = ("plan_decided", "answer")
+SEND_KINDS = ("plan_decided", "answer", "task_moved")
 MAX_OPTIONS = 6  # INTEGRATION §3 ask_owner: "up to 6 options" (contract, not a tuned value)
 MAX_OPEN = 10  # INTEGRATION §3 ask_owner: too_many_open above 10 open questions (contract)
 

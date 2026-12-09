@@ -16,17 +16,21 @@
   {% if project %}<span class="project">{{ project.name }}</span>{% endif %}
   <nav>
     {% for key, label in pages.items() %}
-    {% if project %}<a href="{{ base if key == 'overview' else base ~ '/' ~ key }}" class="{{ 'active' if page == key else '' }}">{{ label }}</a>
+    {% if project %}<a href="{{ base if key == 'overview' else base ~ '/' ~ key }}" class="{{ 'active' if page == key else '' }}" data-nav="{{ key }}">{{ label }}<span class="badge" data-badge="{{ key }}" hidden></span></a>
     {% else %}<span class="disabled" aria-disabled="true" title="Open a project first">{{ label }}</span>{% endif %}
     {% endfor %}
   </nav>
 </header>
 <main>
   {% block main %}
-  <div hx-get="{{ partial }}" hx-trigger="load, every {{ poll_ms }}ms" hx-swap="innerHTML">
+  <div id="live" hx-get="{{ partial }}" hx-trigger="load, every {{ poll_ms }}ms, refresh" hx-swap="innerHTML">
     <p class="muted">Loading…</p>
   </div>
   {% endblock %}
 </main>
+{% if project %}<div id="toast" role="status" aria-live="polite" hidden></div>
+<script>window.HARNESS = {base: {{ base | tojson }}, page: {{ (page or "") | tojson }}, pollMs: {{ (poll_ms or 5000) | tojson }},
+  moves: {{ board_moves | tojson }}};</script>
+<script src="/static/dashboard.js?v={{ asset_v }}"></script>{% endif %}
 </body>
 </html>

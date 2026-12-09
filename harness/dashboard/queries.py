@@ -357,3 +357,24 @@ def timeline(conn: sqlite3.Connection, cfg: dict[str, Any]) -> list[dict[str, An
         items.append({"ts": a["ts"], "kind": a["level"], "task_id": a["task_id"], "text": a["message"]})
     items.sort(key=lambda i: i["ts"] or "", reverse=True)
     return items[:lim]
+
+
+def nav_badges(conn: sqlite3.Connection) -> dict[str, Any]:
+    """Numbers for the top navigation (polled by every project page): what needs the owner's eye on each page.
+
+    `alert_ids` lets the page count problems newer than the owner's last visit to Activity (kept in the browser).
+    """
+    pid = planmod.current_plan_id(conn)
+    attention = 0
+    proposed = 0
+    if pid:
+        attention = sum(1 for t in status.tasks(conn, pid) if t["effective_status"] in ("checks_failed", "needs_refinement"))
+        rev = planmod.latest_revision(conn, pid)
+        proposed = 1 if rev is not None and rev["status"] == planmod.PROPOSED else 0
+    try:
+        inbox = owner.open_count(conn)
+    except sqlite3.OperationalError:  # database from before schema 3
+        inbox = 0
+    ids = [r["id"] for r in db.rows(conn, "SELECT id FROM alerts WHERE level IN ('warn','error') ORDER BY id DESC"
+                                         " LIMIT 99")]
+    return {"overview": attention, "approval": proposed, "inbox": inbox, "alert_ids": ids}

@@ -1,0 +1,146 @@
+/* Dashboard behaviour shared by project pages: navigation badges and board drag and drop. */
+(function () {
+  "use strict";
+  var H = window.HARNESS || {};
+  if (!H.base) return;
+  var SEEN_KEY = "harness.seenAlert:" + H.base;
+
+  /* ---------- toast */
+  var toastTimer = null;
+  function toast(msg, kind) {
+    var t = document.getElementById("toast");
+    if (!t) return;
+    t.textContent = msg;
+    t.className = kind || "";
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.hidden = true; }, 6000);
+  }
+
+  /* ---------- navigation badges */
+  function setBadge(key, n, soft) {
+    var b = document.querySelector('[data-badge="' + key + '"]');
+    if (!b) return;
+    if (n > 0) {
+      b.textContent = n > 99 ? "99+" : String(n);
+      b.hidden = false;
+      b.classList.toggle("soft", !!soft);
+    } else {
+      b.hidden = true;
+    }
+  }
+  var baseTitle = document.title;
+  function refreshBadges() {
+    fetch(H.base + "/p/badges", {credentials: "same-origin"})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d) return;
+        var ids = d.alert_ids || [];
+        var newest = ids.length ? ids[0] : 0;
+        var seen = parseInt(localStorage.getItem(SEEN_KEY) || "-1", 10);
+        if (seen < 0 || H.page === "activity") {  // first visit, or looking at Activity now: all seen
+          localStorage.setItem(SEEN_KEY, String(newest));
+          seen = newest;
+        }
+        var fresh = ids.filter(function (i) { return i > seen; }).length;
+        setBadge("overview", d.overview || 0);
+        setBadge("approval", d.approval || 0);
+        setBadge("inbox", d.inbox || 0);
+        setBadge("activity", fresh, true);
+        var urgent = (d.approval || 0) + (d.inbox || 0);
+        document.title = (urgent ? "(" + urgent + ") " : "") + baseTitle;
+      })
+      .catch(function () { /* the server may be restarting */ });
+  }
+  refreshBadges();
+  setInterval(refreshBadges, Math.max(H.pollMs || 5000, 2000));
+
+  /* ---------- board drag and drop */
+  var dragging = null;  // {id, col, el}
+  var moves = H.moves || {};
+
+  // do not let polling replace the board under the pointer
+  document.body.addEventListener("htmx:beforeRequest", function (e) {
+    if (dragging && e.detail && e.detail.elt && e.detail.elt.id === "live") e.preventDefault();
+  });
+
+  function board() { return document.querySelector(".board"); }
+  function clearMarks() {
+    var b = board();
+    if (!b) return;
+    b.classList.remove("drag-on");
+    b.querySelectorAll(".col").forEach(function (c) { c.classList.remove("can-drop", "no-drop", "over"); });
+  }
+
+  document.addEventListener("dragstart", function (e) {
+    var card = e.target.closest && e.target.closest(".card[data-task]");
+    if (!card) return;
+    dragging = {id: card.dataset.task, col: card.dataset.col, status: card.dataset.status, el: card};
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", dragging.id);
+    card.classList.add("dragging");
+    var b = board();
+    if (!b) return;
+    b.classList.add("drag-on");
+    var ok = moves[dragging.col] || [];
+    b.querySelectorAll(".col[data-col]").forEach(function (c) {
+      if (c.dataset.col === dragging.col) return;
+      c.classList.add(ok.indexOf(c.dataset.col) >= 0 ? "can-drop" : "no-drop");
+    });
+  });
+
+  document.addEventListener("dragend", function () {
+    if (dragging && dragging.el) dragging.el.classList.remove("dragging");
+    dragging = null;
+    clearMarks();
+  });
+
+  document.addEventListener("dragover", function (e) {
+    if (!dragging) return;
+    var col = e.target.closest && e.target.closest(".col.can-drop");
+    if (!col) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    board().querySelectorAll(".col.over").forEach(function (c) { if (c !== col) c.classList.remove("over"); });
+    col.classList.add("over");
+  });
+
+  document.addEventListener("dragleave", function (e) {
+    var col = e.target.closest && e.target.closest(".col.over");
+    if (col && !col.contains(e.relatedTarget)) col.classList.remove("over");
+  });
+
+  document.addEventListener("drop", function (e) {
+    if (!dragging) return;
+    var col = e.target.closest && e.target.closest(".col.can-drop");
+    if (!col) return;
+    e.preventDefault();
+    var d = dragging, to = col.dataset.col;
+    if (d.col === "progress" && to === "ready") {
+      var warn = d.status === "running" || d.status === "reviewing"
+        ? d.id + " is " + (d.status === "running" ? "being worked on" : "in review") + ". Move it back to Ready?\n\n" +
+          "Its open run is closed as interrupted and the same attempt starts again. Do this only when no subagent " +
+          "is really working on it (for example a dispatch that never started)."
+        : "Move " + d.id + " back to Ready? Its finished run is set aside and the same attempt starts again.";
+      if (!window.confirm(warn)) return;
+    }
+    fetch(H.base + "/board/move", {
+      method: "POST", credentials: "same-origin",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({task_id: d.id, to: to})
+    }).then(function (r) {
+      return r.json().then(function (j) { return {status: r.status, body: j}; });
+    }).then(function (res) {
+      if (res.status === 401 && res.body.login) {
+        if (window.confirm(res.body.message + " Open the login page?")) window.location.href = res.body.login;
+        return;
+      }
+      toast(res.body.message || (res.body.ok ? "Moved" : "Not moved"), res.body.ok ? "ok" : "err");
+      if (res.body.ok) {
+        var live = document.getElementById("live");
+        if (live && window.htmx) window.htmx.trigger(live, "refresh");
+        refreshBadges();
+      }
+    }).catch(function () { toast("Could not reach the dashboard server", "err"); });
+  });
+})();

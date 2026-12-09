@@ -23,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
 from .. import config, db, owner, pin, registry
-from . import approval, queries, summary
+from . import approval, moves, queries, summary
 
 HERE = Path(__file__).resolve().parent
 APP_ID = "cc-harness"
@@ -94,6 +94,7 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
     templates.env.filters["ticks"] = _ticks
     templates.env.globals["dict"] = dict
     templates.env.globals["pages"] = PAGES
+    templates.env.globals["board_moves"] = moves.allowed_moves()
     # cache-busting: the browser must not keep an old stylesheet after an upgrade
     templates.env.globals["asset_v"] = int(max(f.stat().st_mtime for f in (HERE / "static").iterdir()))
     server_cfg = cfg if cfg is not None else config.defaults()
@@ -339,6 +340,34 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         cfg = project_cfg(root)
         data = with_conn(root, cfg, lambda c: queries.board(c, cfg))
         return partial(request, "p_overview.html", {"d": data, "cfg": cfg, "base": f"/projects/{pid}"})
+
+    @app.get("/projects/{pid}/p/badges")
+    def p_badges(pid: int) -> JSONResponse:
+        """Counts for the navigation badges; zeros when the project has no database yet."""
+        _, root = project(pid)
+        cfg = project_cfg(root)
+        data = with_conn(root, cfg, queries.nav_badges)
+        return JSONResponse(data or {"overview": 0, "approval": 0, "inbox": 0, "alert_ids": []})
+
+    @app.post("/projects/{pid}/board/move")
+    async def board_move(request: Request, pid: int) -> JSONResponse:
+        """Drag and drop on the board (owner session; same-origin JSON request, so no page token is needed)."""
+        _, root = project(pid)
+        refused = refuse_request(request)
+        if refused:
+            return JSONResponse({"ok": False, "message": bytes(refused.body).decode()}, status_code=403)
+        if session_of(request) is None:
+            return JSONResponse({"ok": False, "login": f"/login?next=/projects/{pid}",
+                                 "message": "Log in with the owner PIN to move tasks."}, status_code=401)
+        if not (request.headers.get("content-type") or "").startswith("application/json"):
+            return JSONResponse({"ok": False, "message": "expected a JSON request"}, status_code=415)
+        try:
+            body = await request.json()
+            task_id, to = str(body["task_id"]), str(body["to"])
+        except (ValueError, KeyError, TypeError):
+            return JSONResponse({"ok": False, "message": "give task_id and to"}, status_code=400)
+        ok, msg = moves.move(root, project_cfg(root), task_id, to)
+        return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 409)
 
     @app.get("/projects/{pid}/p/tasks", response_class=HTMLResponse)
     def p_tasks(request: Request, pid: int) -> HTMLResponse:
