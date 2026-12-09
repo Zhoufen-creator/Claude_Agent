@@ -156,24 +156,46 @@ def read_jsonl(path: Path) -> Iterable[dict[str, Any]]:
         return
 
 
-def last_assistant_text(transcript: Path) -> str | None:
-    """Text of the newest assistant record that has text blocks. Fallback for the writer's report when the stop
-    payload carries no `last_assistant_message` (the final turn was a tool call), so the report is not lost."""
-    found = None
+HANDBACK_TOOL = "SubagentHandback"
+
+
+def _assistant_texts(transcript: Path) -> list[tuple[str, str]]:
+    """(kind, text) per assistant record in order: kind "text" for text blocks, "handback" for the `message` of a
+    SubagentHandback tool call (a subagent may deliver its report to the caller this way, not as a final reply)."""
+    out: list[tuple[str, str]] = []
     for rec in read_jsonl(transcript):
         if rec.get("type") != "assistant":
             continue
         content = (rec.get("message") or {}).get("content")
         if isinstance(content, str):
-            texts = [content]
+            blocks: list[Any] = [{"type": "text", "text": content}]
         elif isinstance(content, list):
-            texts = [c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"]
+            blocks = content
         else:
-            texts = []
+            continue
+        texts = [b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text"]
         joined = "\n".join(t for t in texts if t and t.strip())
         if joined.strip():
-            found = joined
-    return found
+            out.append(("text", joined))
+        for b in blocks:
+            if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == HANDBACK_TOOL:
+                msg = (b.get("input") or {}).get("message")
+                if isinstance(msg, str) and msg.strip():
+                    out.append(("handback", msg))
+    return out
+
+
+def last_assistant_text(transcript: Path) -> str | None:
+    """The newest assistant text or hand-back message. Fallback for the writer's report when the stop payload
+    carries no `last_assistant_message` (the final turn was a tool call), so the report is not lost."""
+    items = _assistant_texts(transcript)
+    return items[-1][1] if items else None
+
+
+def final_handback(transcript: Path) -> str | None:
+    """The hand-back message when it is the subagent's newest output (no assistant text after it), else None."""
+    items = _assistant_texts(transcript)
+    return items[-1][1] if items and items[-1][0] == "handback" else None
 
 
 def first_user_prompt(transcript: Path) -> str | None:
