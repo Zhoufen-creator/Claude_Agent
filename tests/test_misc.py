@@ -187,7 +187,7 @@ def test_dashboard_pages(project: Path, cfg, conn) -> None:  # type: ignore[no-u
         assert r.status_code == 200 and "hx-get" in r.text
     ov = client.get(f"{base}/p/overview").text
     assert "42%" in ov and "18%" in ov
-    assert "Build the sample project milestone" in ov and "From docs: README.md, docs/" in ov
+    assert "plan-bar" not in ov  # the board starts with the tiles: no plan header (owner request)
     assert f'href="{base}/tasks/T-001"' in ov and "model chosen" in ov and "sonnet · medium" in ov
     assert str(project) not in ov  # no internal paths on the board
     tasks = client.get(f"{base}/p/tasks").text

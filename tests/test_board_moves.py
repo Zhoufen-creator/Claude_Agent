@@ -105,7 +105,7 @@ def test_board_cards_are_draggable_only_where_a_move_exists(project: Path, cfg, 
     html = client.get(f"/projects/{pid_of(project)}/p/overview").text
     assert 'data-task="T-002"' in html  # ready -> waiting is possible in principle
     assert 'data-task="T-001"' not in html  # done: no moves
-    assert 'class="plan-bar"' in html
+    assert 'class="plan-bar"' not in html
 
 
 def test_badges(project: Path, cfg, conn, plan2: str) -> None:  # type: ignore[no-untyped-def]
@@ -121,3 +121,31 @@ def test_badges(project: Path, cfg, conn, plan2: str) -> None:  # type: ignore[n
     assert b["overview"] == 1 and b["inbox"] == 1 and len(b["alert_ids"]) >= 1
     page = client.get(f"/projects/{pid}").text
     assert 'data-badge="inbox"' in page and "/static/dashboard.js" in page
+
+
+def test_remove_project_needs_login_and_keeps_files(project: Path, cfg, conn, plan2: str) -> None:  # type: ignore[no-untyped-def]
+    from harness import registry
+
+    pin.set_pin(PIN, cfg)
+    client = TestClient(create_app(cfg), base_url=BASE, follow_redirects=False)
+    pid = pid_of(project)
+    assert 'data-remove="%d"' % pid in client.get("/p/projects").text
+    r = client.post(f"/projects/{pid}/remove", json={}, headers=JSON)
+    assert r.status_code == 401
+    logged_in(client)
+    r = client.post(f"/projects/{pid}/remove", json={}, headers={**JSON, "Origin": "http://evil.example"})
+    assert r.status_code == 403 and registry.get(pid, cfg)
+    r = client.post(f"/projects/{pid}/remove", json={}, headers=JSON)
+    assert r.status_code == 200 and r.json()["ok"]
+    assert registry.get(pid, cfg) is None
+    assert db.db_path(project).exists()  # only the list entry went
+
+
+def test_project_error_count_ignores_finished_tasks(project: Path, cfg, conn, plan2: str) -> None:  # type: ignore[no-untyped-def]
+    from harness.dashboard import queries
+
+    db.add_alert(conn, "error", "protected_path_violation", "old", "T-001")
+    assert queries.project_summary(conn, cfg)["error"] == 1
+    with db.tx(conn):
+        conn.execute("UPDATE tasks SET status='done' WHERE task_id='T-001'")
+    assert queries.project_summary(conn, cfg)["error"] == 0
