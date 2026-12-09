@@ -106,7 +106,7 @@ def validate(cfg: Config) -> list[str]:
     b = cfg.get("budget", {})
     if b.get("mode") not in ("subscription", "tokens"):
         p.append("budget.mode must be 'subscription' or 'tokens'")
-    for k in ("five_hour_warn", "five_hour_stop", "weekly_warn", "weekly_stop", "plan_weekly_share"):
+    for k in ("five_hour_warn", "five_hour_stop", "weekly_warn", "weekly_stop"):
         v = b.get(k)
         if not isinstance(v, (int, float)) or not 0 <= v <= 100:
             p.append(f"budget.{k} must be a percentage 0-100")

@@ -93,8 +93,8 @@ mode = "subscription"                 # subscription | tokens
 five_hour_warn = 70
 five_hour_stop = 85                   # leaves room for the orchestrator to wrap up
 weekly_warn = 60
-weekly_stop = 80                      # keeps ~20% of the week for normal Claude chat use
-plan_weekly_share = 30                # one plan may use at most 30 points of the weekly window
+weekly_stop = 85                      # at or above a stop the guard denies dispatches and the orchestrator asks the
+                                      # owner; "continue" from the owner lifts that stop until the window resets
 stale_after_s = 900
 plan_tokens_fallback = 3_000_000      # used only when usage data is missing/stale, or mode = "tokens"
 

@@ -248,6 +248,6 @@ def answer(root: Path, cfg: dict[str, Any], question_id: int, text: str) -> tupl
         return False, f"the answer has {len(text)} characters; the limit is {limit} (channel.max_message_chars)"
     conn = db.connect(root, cfg)
     try:
-        return owner.answer(conn, question_id, text)
+        return owner.answer(conn, question_id, text, cfg)
     finally:
         conn.close()

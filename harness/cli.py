@@ -120,6 +120,37 @@ def cmd_plan_reject(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_usage_allow(args: argparse.Namespace) -> int:
+    """Owner only: let dispatches go on past the usage stops reached now, until each window resets."""
+    from . import db, status
+
+    if not _interactive():
+        print("refused: `harness usage allow` needs an interactive terminal (the owner types the confirmation). "
+              "Agents cannot lift usage limits.", file=sys.stderr)
+        return 2
+    root = _root(args)
+    cfg = config.load(root)
+    conn = db.connect(root, cfg)
+    try:
+        over = status.windows_over(conn, cfg)
+        if not over:
+            print("no usage limit is reached right now; nothing to allow")
+            return 0
+        names = " and ".join(status.WINDOW_LABELS[w] for w in over)
+        if input(f"Type 'continue' to go on past the {names} limit until it resets: ").strip() != "continue":
+            print("confirmation did not match; nothing changed", file=sys.stderr)
+            return 2
+        with db.tx(conn):
+            allowed = status.allow_over_limits(conn, cfg)
+    finally:
+        conn.close()
+    if not allowed:
+        print("the usage data has no reset time for that window, so it cannot be allowed", file=sys.stderr)
+        return 1
+    print(f"allowed past the {' and '.join(status.WINDOW_LABELS[w] for w in allowed)} limit until it resets; tell the orchestrator to continue")
+    return 0
+
+
 # ---------------------------------------------------------------- status / route
 
 
@@ -453,6 +484,11 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("plan_id")
     pr.add_argument("--reason", required=True)
     pr.set_defaults(fn=cmd_plan_reject)
+
+    us = sub.add_parser("usage", help="usage limits (owner only)")
+    usub = us.add_subparsers(dest="usage_cmd", required=True)
+    usub.add_parser("allow", help="go on past the usage limits reached now, until each window resets").set_defaults(
+        fn=cmd_usage_allow)
 
     r = sub.add_parser("route", help="show the routing decision for a task card")
     r.add_argument("--dry-run", action="store_true")

@@ -21,6 +21,10 @@ ASK_KINDS = ("plan_questions", "usage_limit", "max_attempts", "blocked", "other"
 SEND_KINDS = ("plan_decided", "answer", "task_moved")
 MAX_OPTIONS = 6  # INTEGRATION §3 ask_owner: "up to 6 options" (contract, not a tuned value)
 MAX_OPEN = 10  # INTEGRATION §3 ask_owner: too_many_open above 10 open questions (contract)
+# usage_limit questions always offer these two answers; OPT_CONTINUE lets dispatches go on past the stops reached
+# now, until each of those windows resets (status.allow_over_limits).
+OPT_CONTINUE = "Continue past the limit until it resets"
+OPT_WAIT = "Wait for the reset"
 
 
 def add_to_orchestrator(conn: sqlite3.Connection, kind: str, body: str, *, plan_id: str | None = None,
@@ -50,6 +54,8 @@ def ask(conn: sqlite3.Connection, cfg: dict[str, Any], kind: str, question: str,
         return err("too_long", f"the question has {len(question)} characters; the limit is {limit} "
                                "(channel.max_message_chars). Shorten it.")
     opts = [str(o).strip() for o in (options or []) if str(o).strip()]
+    if kind == "usage_limit":
+        opts = [OPT_CONTINUE, OPT_WAIT] + [o for o in opts if o not in (OPT_CONTINUE, OPT_WAIT)][:MAX_OPTIONS - 2]
     if len(opts) > MAX_OPTIONS:
         return err("too_many_options", f"give at most {MAX_OPTIONS} options")
     with db.tx(conn):
@@ -69,8 +75,10 @@ def ask(conn: sqlite3.Connection, cfg: dict[str, Any], kind: str, question: str,
             "next": "end your turn; the answer arrives as a harness channel event or in the terminal"}
 
 
-def answer(conn: sqlite3.Connection, question_id: int, text: str) -> tuple[bool, str]:
-    """The owner answers an open question: mark it answered and queue one `answer` message, one transaction."""
+def answer(conn: sqlite3.Connection, question_id: int, text: str,
+           cfg: dict[str, Any] | None = None) -> tuple[bool, str]:
+    """The owner answers an open question: mark it answered and queue one `answer` message, one transaction.
+    OPT_CONTINUE on a usage_limit question (with `cfg`) also lifts the stops reached now until their windows reset."""
     text = text.strip()
     if not text:
         return False, "write an answer first"
@@ -81,9 +89,16 @@ def answer(conn: sqlite3.Connection, question_id: int, text: str) -> tuple[bool,
         if q["status"] != "open":
             return False, "this question was already answered"
         conn.execute("UPDATE owner_messages SET status='answered' WHERE id=?", (question_id,))
-        add_to_orchestrator(conn, "answer", f"Answer to question {question_id} ({q['kind']}): {text}",
+        note = ""
+        if q["kind"] == "usage_limit" and text == OPT_CONTINUE and cfg is not None:
+            from . import status
+
+            allowed = status.allow_over_limits(conn, cfg)
+            note = (f" (the harness now allows dispatches past the {' and '.join(status.WINDOW_LABELS[a] for a in allowed)} limit until it resets)"
+                    if allowed else " (no limit is reached right now, so nothing was lifted)")
+        add_to_orchestrator(conn, "answer", f"Answer to question {question_id} ({q['kind']}): {text}{note}",
                             plan_id=q["plan_id"], revision=q["revision"], task_id=q["task_id"], reply_to=question_id)
-    return True, "answer sent to the orchestrator"
+    return True, "answer sent to the orchestrator" + note
 
 
 def ack(conn: sqlite3.Connection, ids: list[int]) -> int:

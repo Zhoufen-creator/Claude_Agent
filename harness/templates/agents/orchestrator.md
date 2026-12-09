@@ -50,7 +50,9 @@ or .claude/**.
       related to a running one (`[limits] max_parallel_writers` caps the count).
 4. When a task hits `max_attempts` or results show the plan is wrong, dispatch the planner with `MODE: replan`
    and the evidence (new revision → owner approval).
-5. Stop and ask the owner when: a usage limit is reached (give the reset time); docs are ambiguous; a task hits
+5. Stop and ask the owner when: a usage limit is reached (5-hour or weekly at `[budget]` stop; give the usage and the
+   reset time; the harness adds the answers "continue" and "wait", and "continue" lets you dispatch again until that
+   window resets); docs are ambiguous; a task hits
    `max_attempts` and a replan needs a decision; a guard deny reason cannot be resolved. Ask with
    `ask_owner(kind=usage_limit|max_attempts|blocked|other, question, task_id?, options?)`, repeat the question in
    one line in the terminal, and **end your turn**.

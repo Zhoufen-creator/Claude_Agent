@@ -148,6 +148,50 @@ def fmt_reset(epoch: int | None) -> str:
     return datetime.fromtimestamp(epoch).strftime("%H:%M")
 
 
+# The owner may let work go on past a stop (answer "continue" to a usage_limit question, or `harness usage allow`).
+# The permission is stored per window with that window's reset time, so it ends by itself when the window resets.
+OVERRIDE_KEY = "usage_override"
+WINDOWS = (("five_hour", "five_hour_pct", "five_hour_resets_at", "five_hour_stop", "5-hour"),
+           ("weekly", "seven_day_pct", "seven_day_resets_at", "weekly_stop", "weekly"))
+WINDOW_LABELS = {w[0]: w[4] for w in WINDOWS}
+
+
+def usage_override(conn: sqlite3.Connection) -> dict[str, int]:
+    """Windows the owner allowed past their stop: window name -> that window's reset time (epoch)."""
+    r = db.one(conn, "SELECT value FROM meta WHERE key=?", (OVERRIDE_KEY,))
+    try:
+        d = json.loads(r["value"]) if r else {}
+    except ValueError:
+        d = {}
+    return {k: int(v) for k, v in d.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+
+
+def _same_window(granted: int | None, current: int | None) -> bool:
+    return bool(granted and current and abs(current - granted) <= RESET_MOVE_S)
+
+
+def windows_over(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, int | None]:
+    """Windows at or above their stop in the latest snapshot: window name -> reset time."""
+    snap = latest_snapshot(conn)
+    if not snap:
+        return {}
+    b = cfg["budget"]
+    return {name: snap[reset] for name, pct, reset, stop, _label in WINDOWS
+            if snap[pct] is not None and snap[pct] >= b[stop]}
+
+
+def allow_over_limits(conn: sqlite3.Connection, cfg: dict[str, Any]) -> list[str]:
+    """The owner allows going on past the stops reached now, until each window resets. Call inside a transaction.
+    A window without a known reset time cannot be allowed (the permission could never end)."""
+    over = {k: v for k, v in windows_over(conn, cfg).items() if v}
+    if not over:
+        return []
+    cur = usage_override(conn)
+    cur.update({k: int(v) for k, v in over.items() if v})
+    conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (OVERRIDE_KEY, json.dumps(cur)))
+    return sorted(over)
+
+
 def budget(conn: sqlite3.Connection, cfg: dict[str, Any], plan_id: str | None) -> dict[str, Any]:
     b = cfg["budget"]
     snap = latest_snapshot(conn)
@@ -172,14 +216,21 @@ def budget(conn: sqlite3.Connection, cfg: dict[str, Any], plan_id: str | None) -
     }
     use_pct = b["mode"] == "subscription" and not stale
     if use_pct:
-        fh, wk, share = out["five_hour_pct"], out["weekly_pct"], out["plan_weekly_share"]
-        if fh is not None and fh >= b["five_hour_stop"]:
-            out["stop"] = f"5-hour usage {fh:.0f}% >= {b['five_hour_stop']}% (resets {fmt_reset(out['five_hour_resets_at'])})"
-        elif wk is not None and wk >= b["weekly_stop"]:
-            out["stop"] = f"weekly usage {wk:.0f}% >= {b['weekly_stop']}% (resets {fmt_reset(out['weekly_resets_at'])})"
-        elif share is not None and share >= b["plan_weekly_share"]:
-            out["stop"] = (f"this plan used {share:.1f} points of the weekly window >= {b['plan_weekly_share']}"
-                           f" (weekly resets {fmt_reset(out['weekly_resets_at'])})")
+        fh, wk = out["five_hour_pct"], out["weekly_pct"]
+        allowed = usage_override(conn)
+        out["owner_allowed"] = []
+        for name, pct_key, reset_key, stop_key, label in (
+                ("five_hour", "five_hour_pct", "five_hour_resets_at", "five_hour_stop", "5-hour"),
+                ("weekly", "weekly_pct", "weekly_resets_at", "weekly_stop", "weekly")):
+            pct, reset = out[pct_key], out[reset_key]
+            if pct is None or pct < b[stop_key]:
+                continue
+            if _same_window(allowed.get(name), reset):
+                out["owner_allowed"].append(name)
+                out["warnings"].append(f"{label} usage {pct:.0f}% >= {b[stop_key]}%: the owner allowed going on "
+                                       f"until it resets ({fmt_reset(reset)})")
+            elif out["stop"] is None:
+                out["stop"] = f"{label} usage {pct:.0f}% >= {b[stop_key]}% (resets {fmt_reset(reset)})"
         if fh is not None and fh >= b["five_hour_warn"]:
             out["warnings"].append(f"5-hour usage {fh:.0f}% (warn at {b['five_hour_warn']}%)")
         if wk is not None and wk >= b["weekly_warn"]:
