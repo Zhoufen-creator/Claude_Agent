@@ -40,7 +40,10 @@ def handle(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: d
     with db.tx(conn):
         run = find_run(conn, payload)
         if run is None:
-            if payload.get("agent_id"):
+            t = plat.subagent_transcript(payload)
+            # Claude Code's own helper agents (e.g. auto mode's permission checks) stop with the session's agent
+            # type and leave no transcript: they are not subagents anyone dispatched, so they are not reported
+            if payload.get("agent_id") and t is not None and t.exists():
                 db.add_alert(conn, "warn", "uncorrelated_subagent",
                              f"subagent {payload.get('agent_id')} ({payload.get('agent_type')}) stopped with no matching "
                              "dispatch; its usage is not attributed to a task")
@@ -69,7 +72,7 @@ def handle(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: d
     card_row = db.one(conn, "SELECT card_json FROM tasks WHERE plan_id=? AND task_id=?", (run["plan_id"], run["task_id"]))
     card = json.loads(card_row["card_json"]) if card_row else {}
     c = cfg["checks"]
-    save_report(root, run, payload)
+    save_report(root, run, payload, conn)
     results: list[checks.CheckResult] = []
     docs = checks.docs_unchanged(root, run.get("protected_snapshot"), cfg)
     results.append(docs)
@@ -105,7 +108,28 @@ def handle(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: d
         return None
 
 
-def save_report(root: Path, run: dict[str, Any], payload: dict[str, Any]) -> None:
+def recorded_handback(conn: sqlite3.Connection | None, agent_id: str | None) -> str | None:
+    """The hand-back message when a SubagentHandback call is this agent's newest recorded tool event.
+
+    The record hook sees the call before Claude Code writes it to the transcript, so this works when the transcript
+    is not flushed yet at SubagentStop (seen with T-009 on 2026-12-09).
+    """
+    if conn is None or not agent_id:
+        return None
+    ev = db.one(conn, "SELECT tool_name, payload_json FROM events WHERE agent_id=? AND hook_event IN"
+                      " ('PreToolUse', 'PostToolUse') ORDER BY id DESC LIMIT 1", (agent_id,))
+    if not ev or ev["tool_name"] != plat.HANDBACK_TOOL:
+        return None
+    try:
+        ti = json.loads(ev["payload_json"]).get("tool_input") or {}
+    except (ValueError, AttributeError):
+        return None
+    msg = ti.get("message") if isinstance(ti, dict) else None
+    return msg if isinstance(msg, str) and msg.strip() else None
+
+
+def save_report(root: Path, run: dict[str, Any], payload: dict[str, Any],
+                conn: sqlite3.Connection | None = None) -> None:
     """Save the writer's final reply (`last_assistant_message`) as its report (D-011, FR-CTX-1).
 
     Claude Code rejects subagents writing report files, so the final reply is the report and the hook stores it.
@@ -116,6 +140,8 @@ def save_report(root: Path, run: dict[str, Any], payload: dict[str, Any]) -> Non
     msg = payload.get("last_assistant_message")
     t = plat.subagent_transcript(payload)
     handback = plat.final_handback(t) if t and t.exists() else None
+    if not handback and (not isinstance(msg, str) or not msg.strip()):
+        handback = recorded_handback(conn, payload.get("agent_id"))
     if handback:
         # the report went to the caller through the hand-back tool, and that was the last thing the subagent did:
         # it wins over any short reply text the stop payload carries

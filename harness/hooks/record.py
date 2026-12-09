@@ -14,6 +14,10 @@ from .header import parse_header
 DROP_KEYS = ("env", "environment")
 
 
+HANDBACK_TOOL = "SubagentHandback"
+HANDBACK_CAP = 64000
+
+
 def redact_payload(payload: dict[str, Any], max_chars: int) -> str:
     """Payload as stored in events.payload_json: env dropped, secrets redacted, size capped at max_chars."""
     p = redact_obj({k: v for k, v in payload.items() if k not in DROP_KEYS})
@@ -38,6 +42,12 @@ def redact_payload(payload: dict[str, Any], max_chars: int) -> str:
         text = json.dumps({"truncated": True, "head": json.dumps(p, ensure_ascii=False)[: max(0, keep)]},
                           ensure_ascii=False)
     return text
+
+
+def _cap(cfg: dict[str, Any], payload: dict[str, Any]) -> int:
+    """A hand-back call carries the writer's report: keep it whole (the stop hook may read it from here)."""
+    cap = int(cfg["recording"]["max_payload_chars"])
+    return max(cap, HANDBACK_CAP) if payload.get("tool_name") == HANDBACK_TOOL else cap
 
 
 def task_for(conn: sqlite3.Connection, payload: dict[str, Any]) -> str | None:
@@ -69,7 +79,7 @@ def record(conn: sqlite3.Connection, cfg: dict[str, Any], payload: dict[str, Any
                 " payload_json) VALUES (?,?,?,?,?,?,?,?,?)",
                 (db.now(), sid, payload.get("agent_id"), payload.get("agent_type"), ev, payload.get("tool_name"),
                  payload.get("tool_use_id"), task_for(conn, payload),
-                 redact_payload(payload, cfg["recording"]["max_payload_chars"])),
+                 redact_payload(payload, _cap(cfg, payload))),
             )
             if ev == "SessionStart":
                 conn.execute("INSERT OR IGNORE INTO sessions(session_id, started_at, cwd, agent_type) VALUES (?,?,?,?)",
