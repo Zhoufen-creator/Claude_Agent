@@ -141,6 +141,29 @@ def test_remove_project_needs_login_and_keeps_files(project: Path, cfg, conn, pl
     assert db.db_path(project).exists()  # only the list entry went
 
 
+def test_project_menu_and_rename(project: Path, cfg, conn, plan2: str) -> None:  # type: ignore[no-untyped-def]
+    from harness import registry
+
+    pin.set_pin(PIN, cfg)
+    client = TestClient(create_app(cfg), base_url=BASE, follow_redirects=False)
+    pid = pid_of(project)
+    html = client.get("/p/projects").text
+    assert "data-menu" in html and f'data-rename="{pid}"' in html and ">Edit</button>" in html and ">Delete</button>" in html
+    assert client.post(f"/projects/{pid}/rename", json={"name": "New"}, headers=JSON).status_code == 401
+    logged_in(client)
+    r = client.post(f"/projects/{pid}/rename", json={"name": "x"}, headers={**JSON, "Origin": "http://evil.example"})
+    assert r.status_code == 403
+    assert client.post(f"/projects/{pid}/rename", json={"name": "   "}, headers=JSON).status_code == 400
+    too_long = "a" * (cfg["dashboard"]["project_name_max_chars"] + 1)
+    assert client.post(f"/projects/{pid}/rename", json={"name": too_long}, headers=JSON).status_code == 400
+    r = client.post(f"/projects/{pid}/rename", json={"name": "  Đồ án   LTM "}, headers=JSON)
+    assert r.status_code == 200 and r.json()["name"] == "Đồ án LTM"
+    assert registry.get(pid, cfg)["name"] == "Đồ án LTM"  # type: ignore[index]
+    registry.register(project, cfg)  # seeing the project again keeps the new name
+    assert registry.get(pid, cfg)["name"] == "Đồ án LTM"  # type: ignore[index]
+    assert client.post("/projects/99999/rename", json={"name": "n"}, headers=JSON).status_code == 404
+
+
 def test_project_error_count_ignores_finished_tasks(project: Path, cfg, conn, plan2: str) -> None:  # type: ignore[no-untyped-def]
     from harness.dashboard import queries
 

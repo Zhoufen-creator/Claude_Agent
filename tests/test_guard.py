@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from harness import db, service
+from harness import db, owner, service, status
 from harness import plan as planmod
 from harness.hooks.guard_agent import evaluate
 from harness.hooks.header import parse_header
@@ -143,7 +144,7 @@ def _snapshot(conn, five: float, week: float, resets: int = 2_000_000_000) -> No
                  " VALUES (?,?,?,?,?)", (db.now(), five, resets, week, resets))
 
 
-@pytest.mark.parametrize("five,week,expect", [(86, 10, "5-hour usage 86%"), (10, 81, "weekly usage 81%"), (84, 79, None)])
+@pytest.mark.parametrize("five,week,expect", [(86, 10, "5-hour usage 86%"), (10, 86, "weekly usage 86%"), (84, 84, None)])
 def test_budget(project, cfg, conn, approved, five, week, expect) -> None:  # type: ignore[no-untyped-def]
     _snapshot(conn, five, week)
     service.route_task(conn, project, cfg, "T-001", "work")
@@ -155,13 +156,47 @@ def test_budget(project, cfg, conn, approved, five, week, expect) -> None:  # ty
         assert expect in r and "resets" in r and "ask the owner" in r
 
 
-def test_budget_plan_share(project, cfg, conn) -> None:  # type: ignore[no-untyped-def]
+def test_budget_plan_share_does_not_stop(project, cfg, conn) -> None:  # type: ignore[no-untyped-def]
     _snapshot(conn, 10, 20)  # before the plan
     submit_and_approve(conn, project, cfg, make_plan(card("T-001")))
     _snapshot(conn, 10, 25)
-    _snapshot(conn, 20, 56)  # +31 points since plan start (25 -> 56)
+    _snapshot(conn, 20, 76)  # +51 points since plan start: only the account-wide limits stop dispatches
     service.route_task(conn, project, cfg, "T-001", "work")
-    assert "points of the weekly window" in reason(evaluate(conn, project, cfg, agent_payload(header())))
+    assert evaluate(conn, project, cfg, agent_payload(header())) is None
+
+
+def _ask_usage(conn, cfg) -> int:  # type: ignore[no-untyped-def]
+    out = owner.ask(conn, cfg, "usage_limit", "5-hour at 86%, continue?", options=["Stop the plan"])
+    q = db.one(conn, "SELECT options_json FROM owner_messages WHERE id=?", (out["message_id"],))
+    assert q is not None
+    assert json.loads(q["options_json"]) == [owner.OPT_CONTINUE, owner.OPT_WAIT, "Stop the plan"]
+    return int(out["message_id"])
+
+
+def test_budget_owner_continue_lifts_the_stop_until_reset(project, cfg, conn, approved) -> None:  # type: ignore[no-untyped-def]
+    _snapshot(conn, 86, 10, resets=2_000_000_000)
+    service.route_task(conn, project, cfg, "T-001", "work")
+    assert "5-hour usage 86%" in reason(evaluate(conn, project, cfg, agent_payload(header())))
+    qid = _ask_usage(conn, cfg)
+    ok, msg = owner.answer(conn, qid, owner.OPT_CONTINUE, cfg)
+    assert ok and "5-hour" in msg
+    assert evaluate(conn, project, cfg, agent_payload(header())) is None
+    b = status.budget(conn, cfg, None)
+    assert b["stop"] is None and b["owner_allowed"] == ["five_hour"]
+    # the weekly window crossing its stop later in the same 5-hour window still stops: it was not allowed
+    _snapshot(conn, 90, 86, resets=2_000_000_000)
+    assert "weekly usage 86%" in (status.budget(conn, cfg, None)["stop"] or "")
+    # a new 5-hour window (reset time moved on by hours) needs a new answer
+    _snapshot(conn, 86, 10, resets=2_000_000_000 + 5 * 3600)
+    assert "5-hour usage 86%" in (status.budget(conn, cfg, None)["stop"] or "")
+
+
+def test_budget_owner_wait_keeps_the_stop(project, cfg, conn, approved) -> None:  # type: ignore[no-untyped-def]
+    _snapshot(conn, 86, 10)
+    qid = _ask_usage(conn, cfg)
+    assert owner.answer(conn, qid, owner.OPT_WAIT, cfg)[0]
+    assert status.usage_override(conn) == {}
+    assert "5-hour usage 86%" in (status.budget(conn, cfg, None)["stop"] or "")
 
 
 def test_budget_applies_to_free_agents(project, cfg, conn) -> None:  # type: ignore[no-untyped-def]
