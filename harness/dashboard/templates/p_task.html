@@ -1,4 +1,4 @@
-{% from "_macros.html" import col_class %}
+{% from "_macros.html" import col_class, summary_block %}
 {% set t = d.task %}{% set c = d.card %}
 <p class="small"><a href="{{ base }}">← Board</a></p>
 <div class="small muted"><code>{{ t.task_id }}</code></div>
@@ -13,7 +13,8 @@
 <div class="detail">
   <div>
     <div class="panel">
-      <p style="margin-top:0">{{ c.description }}</p>
+      {% if summary_on %}{{ summary_block(dict(c, id=t.task_id), src=base ~ '/p/summary/' ~ t.task_id) }}
+      {% else %}<p style="margin-top:0">{{ c.description }}</p>{% endif %}
       <h2 style="margin-top:16px">Acceptance criteria</h2>
       <ul class="criteria">
       {% for a in d.criteria %}

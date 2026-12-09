@@ -11,7 +11,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from .. import db, status
+from .. import batch, db, status
+from .. import context as ctx
 from .. import plan as planmod
 from .. import platform as plat
 from .header import HEADER_FORMAT, parse_header
@@ -20,6 +21,21 @@ from .header import HEADER_FORMAT, parse_header
 def deny(reason: str) -> dict[str, Any]:
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                    "permissionDecisionReason": f"[harness guard] {reason}"}}
+
+
+def _related_running(conn: sqlite3.Connection, cfg: dict[str, Any], pid: str, task_id: str,
+                     writers: list[dict[str, Any]]) -> str | None:
+    """A writer may not start while a related writer runs (D-128). Never asks Jev: an unchecked unclear pair is related."""
+    others = [w["task_id"] for w in writers if w["task_id"] != task_id]
+    if not others:
+        return None
+    _rows, cards, deps = batch.plan_cards(conn, pid)
+    for other in others:
+        related, why = batch.relation(conn, cfg, pid, task_id, other, cards, deps, allow_ask=False)
+        if related:
+            return (f"{task_id} is related to running {other} ({why}): dispatch it after {other} is done. "
+                    "Call get_ready_batch and dispatch only its batch.")
+    return None
 
 
 def _budget_reason(conn: sqlite3.Connection, cfg: dict[str, Any], plan_id: str | None) -> str | None:
@@ -40,8 +56,34 @@ def _snapshot(root: Path, cfg: dict[str, Any]) -> str:
     return json.dumps(plat.snapshot_protected(root, cfg["protect"]["paths"], cfg["protect"].get("snapshot_exclude", [])))
 
 
+def respond(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any] | None:
+    """The hook's answer: a deny; for an allowed work or review dispatch, the prompt with the `## Context` section
+    added through `updatedInput` (D-129, ARCHITECTURE §7.1 "On pass"); None for an allowed free agent.
+
+    No `permissionDecision` with `updatedInput`: the M8 build check showed Claude Code applies it without one, and
+    the normal permission flow (deny rules included) then judges the updated input (reports/M8-report.md).
+    """
+    out = evaluate(conn, root, cfg, payload)
+    if out is not None:
+        return out
+    ti = dict(payload.get("tool_input") or {})
+    if (ti.get("subagent_type") or "") in cfg["agents"]["free"]:
+        return None  # free agents get no Context section
+    prompt = ti.get("prompt") or ""
+    try:
+        task_id, _role = parse_header(prompt)
+        pid = planmod.current_plan_id(conn)
+        t = status.task(conn, pid, task_id) if pid and task_id else None
+        card = json.loads(t["card_json"]) if t else {}
+        ti["prompt"] = ctx.insert(prompt, ctx.section(root, cfg, card.get("context")))
+    except Exception as e:  # noqa: BLE001 — the dispatch is already recorded as allowed; send it without context
+        db.add_alert(conn, "warn", "context_failed", f"Context section not added: {type(e).__name__}: {e}")
+        return None
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "updatedInput": ti}}
+
+
 def evaluate(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any] | None:
-    """Return a deny response, or None to allow (normal permission flow continues)."""
+    """Rules 1-10: return a deny response, or None when the dispatch passes (and is recorded as dispatched)."""
     ti = payload.get("tool_input") or {}
     sub = ti.get("subagent_type") or ""
     model = (ti.get("model") or "").lower() or None
@@ -141,6 +183,9 @@ def evaluate(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload:
         if len(writers) >= limits["max_parallel_writers"]:
             return deny(f"{len(writers)} writer subagent(s) running (max_parallel_writers={limits['max_parallel_writers']}):"
                         f" wait for {', '.join(str(w['task_id']) for w in writers)} to finish.")
+        clash = _related_running(conn, cfg, pid, task_id, writers)
+        if clash:
+            return deny(clash)
     else:
         readers = [r for r in running if r["role"] != "work"]
         if len(readers) >= limits["max_parallel_readers"]:
@@ -168,6 +213,10 @@ def evaluate(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload:
                 conn.execute("UPDATE routing_decisions SET consumed_at=NULL WHERE id=?", (dec["id"],))
                 return deny(f"{len(writers)} writer subagent(s) running (max_parallel_writers="
                             f"{limits['max_parallel_writers']}): wait for one to finish.")
+            clash = _related_running(conn, cfg, pid, task_id, writers)
+            if clash:
+                conn.execute("UPDATE routing_decisions SET consumed_at=NULL WHERE id=?", (dec["id"],))
+                return deny(clash)
         conn.execute(
             "INSERT INTO runs(plan_id, task_id, role, attempt, decision_id, session_id, tool_use_id, agent_type, model,"
             " effort, started_at, outcome, protected_snapshot) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",

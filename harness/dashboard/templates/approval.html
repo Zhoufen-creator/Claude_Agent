@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import terminal_banner, deliveries %}
+{% from "_macros.html" import terminal_banner, deliveries, summary_block, card_detail %}
 {% block main %}
 {{ terminal_banner(owner.banner) }}
 {% if message %}<div class="callout {{ 'ok' if ok else 'refused' }}" role="status">{{ message }}</div>{% endif %}
@@ -38,12 +38,8 @@
   <div class="review-task" data-task="{{ t.id }}">
     <div class="rt-head"><span class="mono">{{ t.id }}</span> <strong>{{ t.title }}</strong>
       <span class="muted small">· {{ t.agent }} · review {{ t.review }}{% if t.depends_on %} · after {{ t.depends_on | join(', ') }}{% endif %}</span></div>
-    <div class="rt-body">
-      <p>{{ t.description }}</p>
-      <div class="small"><strong>Files:</strong> <span class="mono">{{ t.files | join(', ') or '-' }}</span></div>
-      <div class="small"><strong>Acceptance criteria:</strong><ol>{% for c in t.acceptance_criteria %}<li>{{ c }}</li>{% endfor %}</ol></div>
-      <div class="small"><strong>Checks:</strong> {% for c in t.checks %}<code>{{ c }}</code> {% else %}-{% endfor %}</div>
-    </div>
+    {% if cfg.summary.enabled %}{{ summary_block(t, src=base ~ '/p/summary/' ~ t.id ~ '?revision=' ~ d.revision) }}
+    {% else %}{{ card_detail(t) }}{% endif %}
     {% if can_send %}
     <div class="rt-review">
       <label class="ok-mark"><input type="checkbox" name="ok:{{ t.id }}" value="1"> OK</label>

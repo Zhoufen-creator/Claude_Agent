@@ -72,6 +72,7 @@
   <section class="col {{ c.key }}">
     <div class="col-head"><strong>{{ c.title }}</strong><span class="n">{{ c.cards | length }}</span></div>
     {% if c.hint %}<div class="col-hint">{{ c.hint }}</div>{% endif %}
+    <div class="col-cards">
     {% for t in c.cards %}
     <a class="card {{ 'live' if t.live else '' }} {{ 'attention' if c.key == 'attention' else '' }}" href="{{ base }}/tasks/{{ t.id }}">
       <div class="id">{{ t.id }}</div>
@@ -88,6 +89,8 @@
       {% if t.live %}<div class="row">running since {{ t.live.started_at | when }}</div>{% endif %}
     </a>
     {% else %}<div class="empty">No tasks</div>{% endfor %}
+    </div>
+    {% if c.cards | length > 5 %}<div class="col-more">{{ c.cards | length - 5 }} more below · scroll</div>{% endif %}
   </section>
   {% endfor %}
 </div>

@@ -1,0 +1,19 @@
+{
+  "session_id": "92a3e03c-0d19-4e3c-8ea2-b91b972a6711",
+  "transcript_path": "C:\\Users\\owner\\.claude\\projects\\C--Users-owner-projects-demo\\92a3e03c-0d19-4e3c-8ea2-b91b972a6711.jsonl",
+  "cwd": "C:\\Users\\owner\\projects\\demo",
+  "prompt_id": "674d2d23-4772-4bf8-ae0c-4ca858714ee2",
+  "permission_mode": "default",
+  "agent_id": "a402153f7803c8aba",
+  "agent_type": "implementer",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "python -m pytest -q test_deny.py",
+    "description": "Run pytest on test_deny.py"
+  },
+  "tool_use_id": "toolu_01XNhyLWRXeU1UUfPVVjhwpp"
+}

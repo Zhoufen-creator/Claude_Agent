@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = "3"  # 2: plans.decided_via (D-125); 3: owner_messages (D-126)
+SCHEMA_VERSION = "4"  # 2: plans.decided_via (D-125); 3: owner_messages (D-126); 4: pair_relations (D-128)
 
 # Deviations from ARCHITECTURE §9 (reported in reports/M1-report.md):
 #  runs.protected_snapshot  - hashes of protected files at dispatch, used by docs_unchanged
@@ -112,6 +112,17 @@ CREATE TABLE IF NOT EXISTS owner_messages (
   sent_at TEXT, seen_at TEXT
 );
 CREATE INDEX IF NOT EXISTS owner_messages_status ON owner_messages(direction, status);
+CREATE TABLE IF NOT EXISTS pair_relations (
+  plan_id TEXT NOT NULL,
+  task_a TEXT NOT NULL,              -- task_a < task_b
+  task_b TEXT NOT NULL,
+  card_key TEXT NOT NULL,            -- hash of both cards: a changed card is asked again
+  related INTEGER NOT NULL,
+  source TEXT NOT NULL,              -- jev | fallback (Jev failed or off: counted as related)
+  score REAL,
+  ts TEXT NOT NULL,
+  PRIMARY KEY (plan_id, task_a, task_b)
+);
 """
 
 

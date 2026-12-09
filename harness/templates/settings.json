@@ -35,6 +35,7 @@
     ],
     "PreToolUse": [
       {"matcher": "Agent", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "guard-agent"], "timeout": 10, "onFailure": "block"}]},
+      {"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "trim-check"], "timeout": 10}]},
       {"matcher": "", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "record"], "async": true}]}
     ],
     "PostToolUse": [

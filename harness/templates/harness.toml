@@ -22,6 +22,8 @@ retry_delay_s = 1
 max_state_chars = 12000
 min_text_chars = 200                  # card text sent to Jev is never shortened below this many characters
 question_set = "q1"
+pair_related_min = 0.5                # D-128: a pair of ready tasks counts as related from this Jev score (0..1)
+max_pair_calls = 30                   # D-128: Jev pair checks per plan; later unclear pairs count as related
 
 [models]                              # pins written into settings env (INTEGRATION §1.3)
 opus = "claude-opus-5-5"
@@ -81,7 +83,7 @@ ack_timeout_s = 120                   # dashboard warns when a message is not ac
 max_message_chars = 4000              # longer review reasons or answers are refused on the page
 
 [limits]
-max_parallel_writers = 1
+max_parallel_writers = 3              # D-128: unrelated ready tasks run together, up to this many writers (2 if a bursty Pro window)
 max_parallel_readers = 2              # Pro: avoid bursts that drain the 5-hour window
 worker_max_turns = 60
 run_stale_after_s = 7200              # an unfinished run older than this no longer holds a concurrency slot
@@ -107,6 +109,21 @@ timeout_s = 300
 total_timeout_s = 840                 # must stay below the subagent-stop hook timeout (900 s)
 max_fix_rounds = 2
 feedback_lines = 60
+worker_output_lines = 60              # D-129: a worker's own check runs keep only the last N lines (`harness trim`)
+
+[dispatch]                            # D-129: what the guard adds to each work and review prompt
+context_max_entries = 8               # entries allowed in a card's `context` (plan validation)
+context_max_chars = 12000             # doc text inlined per dispatch; longer sections are cut with a note
+repomap_max_lines = 300               # .harness/repomap.md is cut to this many lines
+
+[summary]                             # D-128: owner-facing card summaries on the dashboard (ARCHITECTURE §10.7)
+enabled = true
+endpoint = "http://localhost:11434"   # Ollama; must be a loopback address
+model = "qwen3:4b-instruct-2507-q4_K_M"   # the owner's installed model (D-130); check with `ollama list`
+language = "vi"
+timeout_s = 30
+disable_thinking = true               # Qwen 3 answers faster without its thinking mode
+probe_timeout_s = 3                   # D-130: doctor check 15 waits at most this long for Ollama's model list
 
 [reports]
 max_words = 300                       # D-011; final reply = report

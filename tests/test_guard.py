@@ -123,6 +123,7 @@ def test_allow_consumes_decision(project, cfg, conn, approved) -> None:  # type:
 
 
 def test_concurrency_writers(project, cfg, conn, approved) -> None:  # type: ignore[no-untyped-def]
+    cfg["limits"]["max_parallel_writers"] = 1  # the cap itself (D-128: default is 3)
     service.route_task(conn, project, cfg, "T-001", "work")
     assert evaluate(conn, project, cfg, agent_payload(header())) is None
     service.route_task(conn, project, cfg, "T-003", "work")

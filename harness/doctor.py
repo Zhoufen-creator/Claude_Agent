@@ -163,6 +163,8 @@ def run(root: Path, offline: bool = False) -> Report:
             missing.append("PreToolUse(Agent) guard-agent")
         elif g.get("onFailure") != "block":
             missing.append("guard-agent onFailure=block")
+        if not _has_hook(settings, "PreToolUse", "trim-check", "Bash|PowerShell"):
+            missing.append("PreToolUse(Bash|PowerShell) trim-check")
         for ev, name in (("SessionStart", "session-start"), ("SubagentStart", "subagent-start"),
                          ("SubagentStop", "subagent-stop"), ("PostToolUse", "record"), ("PreToolUse", "record")):
             if not _has_hook(settings, ev, name):
@@ -279,7 +281,34 @@ def run(root: Path, offline: bool = False) -> Report:
     check_owner_pin(r, cfg)
     # 14. owner channel (D-126)
     check_channel(r, cfg, settings, version=v, disabled=mcp_disabled_sources(root))
+    # 15. owner card summaries through Ollama (D-128)
+    check_summary(r, cfg)
     return r
+
+
+def check_summary(r: Report, cfg: dict[str, Any], models: Callable[[dict[str, Any]], list[str] | None] | None = None
+                  ) -> None:
+    """INTEGRATION §1.6 item 15. `models` is the `/api/tags` lookup (tests pass a fake)."""
+    s = cfg.get("summary", {})
+    if not s.get("enabled"):
+        r.add("OK", "card summaries", "off (summary.enabled = false): the dashboard shows the English cards")
+        return
+    if not config.is_loopback_url(s.get("endpoint")):
+        r.add("FAIL", "card summaries", f"summary.endpoint {s.get('endpoint')!r} is not a loopback address: card "
+                                        "text must stay on this machine (D-128)")
+        return
+    from .dashboard import summary
+
+    names = (models or summary.ollama_models)(cfg)
+    fix = ("start Ollama, or fix `summary.model` with the name from `ollama list`; the dashboard shows English "
+           "cards meanwhile")
+    if names is None:
+        r.add("WARN", "card summaries", f"Ollama does not answer at {s['endpoint']}: {fix}")
+    elif not summary.model_present(s["model"], names):
+        r.add("WARN", "card summaries", f"model {s['model']!r} is not in Ollama ({', '.join(names) or 'no models'}): "
+                                        f"{fix}")
+    else:
+        r.add("OK", "card summaries", f"Ollama answers at {s['endpoint']} with {s['model']}")
 
 
 def user_env_value(name: str) -> str | None:

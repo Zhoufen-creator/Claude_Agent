@@ -264,6 +264,20 @@ def board(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, Any]:
             "pct_done": (100 * counts["done"] / total) if total else 0, **owner_state(conn, cfg)}
 
 
+def card_of(conn: sqlite3.Connection, task_id: str, revision: int | None = None) -> dict[str, Any] | None:
+    """A task card of the current plan: from that plan revision when given, else as synced into `tasks`."""
+    pid = planmod.current_plan_id(conn)
+    if not pid:
+        return None
+    if revision is not None:
+        rev = planmod.get_revision(conn, pid, revision)
+        if rev is None:
+            return None
+        return next((t for t in json.loads(rev["plan_json"]).get("tasks", []) if t.get("id") == task_id), None)
+    row = db.one(conn, "SELECT card_json FROM tasks WHERE plan_id = ? AND task_id = ?", (pid, task_id))
+    return json.loads(row["card_json"]) if row else None
+
+
 def task_page(conn: sqlite3.Connection, cfg: dict[str, Any], task_id: str, root: Path) -> dict[str, Any] | None:
     """Task detail grouped by attempt: model chosen, work run, checks, review, orchestrator decision, report."""
     d = task_detail(conn, cfg, task_id)

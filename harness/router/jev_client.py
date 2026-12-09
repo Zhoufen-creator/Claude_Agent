@@ -49,6 +49,20 @@ QUESTIONS_Q1: dict[str, Any] = {
 }
 QUESTION_SETS = {"q1": QUESTIONS_Q1}
 
+# D-128: asked only for pairs of ready tasks that the rules cannot decide. State: {"task": A, "other_task": B}.
+PAIR_QUESTIONS: dict[str, Any] = {
+    "related": {
+        "type": "noul",
+        "instructions": "Would two coding tasks, done at the same time in the same working tree, conflict? Answer "
+                        "true if one task changes code, data, configuration or an interface that the other task "
+                        "reads or changes, or if they would edit the same files, even when the file lists differ.",
+        "criteria": {
+            "true": "The tasks share a module, interface, data model, configuration key or test fixture",
+            "false": "The tasks touch separate parts of the codebase and do not depend on each other's changes",
+        },
+    },
+}
+
 def _shorten(text: str, over: int, min_chars: int) -> str:
     """Cut `over` characters (plus room for the ellipsis) but keep at least `min_chars`."""
     return text[: max(min_chars, len(text) - over - 20)] + "…"
@@ -131,14 +145,35 @@ class JevClient:
         return os.environ.get(self.cfg["api_key_env"])
 
     def ask(self, state: dict[str, Any]) -> JevResult:
+        questions = QUESTION_SETS.get(self.cfg["question_set"])
+        if questions is None:
+            raise JevError("config", f"unknown question set {self.cfg['question_set']!r}")
+        data, latency, raw = self._send(state, questions)
+        try:
+            sig = parse_answers(data)
+        except JevError as e:
+            e.raw = raw
+            raise
+        return JevResult(sig, data.get("answers", {}), latency, data.get("usage"), data.get("model"))
+
+    def ask_pair(self, state: dict[str, Any]) -> tuple[float, int]:
+        """Yes/no question on two tasks (D-128): (score of "related" in 0..1, latency in ms)."""
+        data, latency, raw = self._send(state, PAIR_QUESTIONS)
+        try:
+            score = float(data["answers"]["related"]["noul"])
+        except (KeyError, TypeError, ValueError) as e:
+            raise JevError("invalid", f"pair answer missing or wrong type: {e}", raw) from e
+        if not 0 <= score <= 1:
+            raise JevError("invalid", f"pair answer out of range: {score}", raw)
+        return score, latency
+
+    def _send(self, state: dict[str, Any], questions: dict[str, Any]) -> tuple[dict[str, Any], int, str]:
+        """POST one request; returns (JSON body, latency ms, raw text for error reports)."""
         import httpx
 
         key = self.api_key()
         if not key:
             raise JevError("auth", f"{self.cfg['api_key_env']} is not set")
-        questions = QUESTION_SETS.get(self.cfg["question_set"])
-        if questions is None:
-            raise JevError("config", f"unknown question set {self.cfg['question_set']!r}")
         body = {"model": self.cfg["model"], "state": state, "questions": questions}
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         timeout = float(self.cfg["timeout_s"])
@@ -165,11 +200,7 @@ class JevClient:
                     data = resp.json()
                 except ValueError as e:
                     raise JevError("invalid", "response is not JSON", resp.text[:2000]) from e
-                try:
-                    sig = parse_answers(data)
-                except JevError as e:
-                    e.raw = resp.text[:2000]
-                    raise
-                return JevResult(sig, data.get("answers", {}), int((time.monotonic() - start) * 1000),
-                                 data.get("usage"), data.get("model"))
+                if not isinstance(data, dict):
+                    raise JevError("invalid", "response is not a JSON object", resp.text[:2000])
+                return data, int((time.monotonic() - start) * 1000), resp.text[:2000]
         raise JevError("http", "unreachable")

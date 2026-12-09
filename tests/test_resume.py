@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from harness import db, resume, service, status
-from tests.conftest import agent_payload, card, load_payload, make_plan, submit_and_approve
+from tests.conftest import agent_payload, assert_allowed, card, load_payload, make_plan, submit_and_approve
 from tests.test_flow import REPORT, dispatch, run_hook, stop
 
 
@@ -80,7 +80,7 @@ def test_open_reviewer_run_goes_back_to_awaiting_decision(project: Path, cfg, co
 
 def test_free_agent_run_only_gets_outcome(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
     pre = agent_payload("ROLE: plan\nGOAL: x", subagent_type="planner", model="opus", effort="high", cwd=str(project))
-    assert run_hook("guard-agent", pre) is None
+    assert_allowed(run_hook("guard-agent", pre))
     start(project)
     run = db.one(conn, "SELECT outcome FROM runs WHERE agent_type='planner'")
     assert run["outcome"] == "interrupted"

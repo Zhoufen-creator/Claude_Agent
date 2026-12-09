@@ -10,7 +10,7 @@ import sys
 import traceback
 from typing import Any
 
-HOOKS = ("guard-agent", "record", "subagent-start", "subagent-stop", "session-start")
+HOOKS = ("guard-agent", "trim-check", "record", "subagent-start", "subagent-stop", "session-start")
 
 
 def _load(payload: dict[str, Any]) -> tuple[Any, Any, Any]:
@@ -47,12 +47,12 @@ def run(name: str, stdin: Any = None, stdout: Any = None) -> int:
 
     if name == "guard-agent":
         try:
-            from .guard_agent import evaluate
+            from .guard_agent import respond
 
             root, cfg, conn = _load(payload)
             try:
-                out = evaluate(conn, root, cfg, payload)
-                if out:
+                out = respond(conn, root, cfg, payload)
+                if out and out["hookSpecificOutput"].get("permissionDecision") == "deny":
                     _alert_denied(conn, payload, out)
             finally:
                 conn.close()
@@ -66,6 +66,19 @@ def run(name: str, stdin: Any = None, stdout: Any = None) -> int:
                                          "Run `harness doctor` and tell the owner.")))
             traceback.print_exc(file=sys.stderr)
             return 0
+
+    if name == "trim-check":
+        try:  # fail open: an error leaves the command unchanged (D-129); no database needed
+            from .. import config
+            from .trim_check import evaluate as trim
+
+            cfg = config.load(config.find_root(payload.get("cwd")))
+            out = trim(cfg, payload)
+            if out:
+                stdout.write(json.dumps(out))
+        except Exception:  # noqa: BLE001
+            traceback.print_exc(file=sys.stderr)
+        return 0
 
     try:
         root, cfg, conn = _load(payload)

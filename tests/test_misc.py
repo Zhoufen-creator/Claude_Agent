@@ -381,7 +381,7 @@ def test_mcp_tools_registered(project: Path) -> None:
     server = build_server(project)
     tools = asyncio.run(server.list_tools())
     names = {t.name for t in tools}
-    assert names == {"submit_plan", "get_status", "route_task", "decide_task", "submit_review", "ask_owner"}
+    assert names == {"submit_plan", "get_status", "get_ready_batch", "route_task", "decide_task", "submit_review", "ask_owner"}
     assert not any("approve" in n for n in names)
 
 

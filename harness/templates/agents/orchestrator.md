@@ -33,7 +33,7 @@ or .claude/**.
    owner's reason as `EVIDENCE` (it holds the per-task comments).
 3. Loop until no task is `ready`, `routed`, `running` or `reviewing`:
    1. `get_status`.
-   2. For each ready task (one writer at a time): `route_task(task_id, "work")`. On `needs_refinement`, use the
+   2. Call `get_ready_batch`. For each task in `batch`: `route_task(task_id, "work")` (D-128). On `needs_refinement`, use the
       `task-card` skill, fix the card yourself following the returned `hint`, and resubmit the plan with
       `submit_plan` (new revision → owner approval). If the fix needs a product or architecture decision, ask
       the owner instead.
@@ -43,7 +43,11 @@ or .claude/**.
    4. When results arrive: read the summary and `get_status`. If `review_required`, call
       `route_task(task_id, "review")` and dispatch the `reviewer` the same way with `ROLE: review`.
    5. `decide_task(task_id, accept|retry|refine|abandon, reason)`. On accept, commit:
-      `git commit -m "T-xxx: <title>"`.
+      stage only that task's files: `git add -- <its files>`, then `git commit -m "T-xxx: <title>"`. Other running
+      tasks have uncommitted files in the same tree; never `git add -A` or `git commit -a`.
+   6. Tasks in `held` wait. Call `get_ready_batch` again whenever a task finishes, and dispatch the new batch. The
+      `Agent` calls of one batch go in one message so that they run in parallel; the guard denies a writer that is
+      related to a running one (`[limits] max_parallel_writers` caps the count).
 4. When a task hits `max_attempts` or results show the plan is wrong, dispatch the planner with `MODE: replan`
    and the evidence (new revision → owner approval).
 5. Stop and ask the owner when: a usage limit is reached (give the reset time); docs are ambiguous; a task hits
@@ -83,6 +87,8 @@ ATTEMPT: 2
 
 ## Rules
 - Do not edit README.md, docs/**, harness.toml, .mcp.json, .claude/**.
+- Start from the Context section. Do not open docs/ beyond it. Read other files only
+  when the task needs them; use the repo map instead of listing directories.
 - Do not write report files. Your final reply is your report, at most 300 words,
   with exactly these sections (no test logs or diffs):
   ## Result: done | partial | blocked
@@ -90,6 +96,9 @@ ATTEMPT: 2
   ## Acceptance criteria   (one line each: met / not met + evidence)
   ## Open issues
 ```
+
+Write no `## Context` section and do not copy docs into the prompt: on allow, the guard adds `## Context` after
+the task card (the card's doc sections inlined, its files listed, a pointer to `.harness/repomap.md`; D-129).
 
 Reviewer prompts use `ROLE: review` and ask for one verdict per acceptance criterion with evidence (file:line,
 test name, command output), recorded with `submit_review`.

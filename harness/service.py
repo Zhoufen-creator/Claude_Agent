@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -93,6 +94,16 @@ def compute_work_decision(cfg: dict[str, Any], card: dict[str, Any], attempt: in
     return decision, source, answers, latency, usage, jev_err
 
 
+def _refresh_repomap(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any]) -> None:
+    """Keep .harness/repomap.md current (D-129). Best effort: a failure never blocks routing."""
+    from . import repomap
+
+    try:
+        repomap.ensure(root, cfg)
+    except (OSError, subprocess.SubprocessError) as e:
+        db.add_alert(conn, "warn", "repomap_failed", f"{repomap.REL_PATH} not updated: {type(e).__name__}: {e}")
+
+
 def route_task(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], task_id: str, role: str,
                override: dict[str, Any] | None = None, jev: JevClient | None = None) -> dict[str, Any]:
     if role not in ("work", "review"):
@@ -106,6 +117,7 @@ def route_task(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], task_i
         return err("unknown_task", f"{task_id} is not in plan {pid}")
     card = json.loads(t["card_json"])
     attempt = t["attempt"]
+    _refresh_repomap(conn, root, cfg)
     ov = None
     if override:
         ov = policy.Override(str(override.get("model", "")), str(override.get("effort", "")), str(override.get("reason", "")))
@@ -287,3 +299,14 @@ def submit_review(conn: sqlite3.Connection, cfg: dict[str, Any], task_id: str, a
                       json.dumps({"criteria": criteria, "notes": notes}), db.now()))
         conn.execute("UPDATE runs SET outcome='reviewed' WHERE id=?", (run["id"],))
     return {"ok": True}
+
+
+def get_ready_batch(conn: sqlite3.Connection, cfg: dict[str, Any], jev: JevClient | None = None) -> dict[str, Any]:
+    """Tasks that may be routed and dispatched now (D-128). Unclear pairs go to Jev (cached per plan)."""
+    from . import batch
+
+    pid, e = _approved_plan(conn)
+    if e:
+        return e
+    assert pid
+    return batch.batch_for(conn, cfg, pid, jev)

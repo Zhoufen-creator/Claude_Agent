@@ -70,12 +70,14 @@ class _Out:
 
 def test_all_projects_page(tmp_path: Path) -> None:
     a = make_project(tmp_path, "alpha")
+    (a / "README.md").write_text("# Project\n", encoding="utf-8")
     make_project(tmp_path, "beta")
     gone = make_project(tmp_path, "gone")
     cfg = config.load(a)
     conn = db.connect(a, cfg)
     try:
-        submit_and_approve(conn, a, cfg, make_plan(card("T-001"), card("T-002", ["T-001"])))
+        submit_and_approve(conn, a, cfg, make_plan(card("T-001", context=["README.md#Project"]),
+                                                    card("T-002", ["T-001"], context=["README.md#Project"])))
         service.route_task(conn, a, cfg, "T-001", "work")
         statusline.record_snapshot(conn, SL)
         db.add_alert(conn, "warn", "x", "something")

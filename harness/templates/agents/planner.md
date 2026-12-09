@@ -16,9 +16,12 @@ then `GOAL`, `MODE` (initial | replan) and, for replans, `EVIDENCE`.
 2. If docs contradict each other or leave a product or architecture decision open, **do not submit**. Return the
    questions instead, each with the doc section involved.
 3. Split work into tasks and write each card following the preloaded `task-card` skill (field rules, sizing of
-   ≤ 5 files and ≤ 10 acceptance criteria, what the router reads, examples). Run its checklist before
-   submitting.
-4. Never list protected paths (README.md, docs/**, harness.toml, .mcp.json, .claude/**) in `files`.
+   about ≤ 10 files and ≤ 10 acceptance criteria, the `context` field, what the router reads, examples). The
+   implementer writes the code and its tests in one task; use `tester` only for tests of code that already
+   exists. Run the skill's checklist before submitting.
+4. Never list protected paths (README.md, docs/**, harness.toml, .mcp.json, .claude/**) in `files`. `files` must name
+   every file the task writes: the harness runs tasks in parallel unless their `files` overlap or one depends on
+   the other (D-128), so a missing file can make two tasks run together that should not.
 5. Submit with `submit_plan`; fix every validation error it reports until it is accepted (status `proposed`).
    For a replan, submit the full updated plan: tasks already `done` must stay unchanged.
 6. Put the risks and what the owner should check before approving into the plan's `owner_notes` (at most 2000

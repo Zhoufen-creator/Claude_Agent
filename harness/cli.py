@@ -260,6 +260,34 @@ def cmd_hook(args: argparse.Namespace) -> int:
     return run(args.name)
 
 
+def cmd_trim(args: argparse.Namespace) -> int:
+    """Run a command without a shell; print only the last `-n` lines of its combined output; keep its exit code
+    (D-129, ARCHITECTURE §8.5). The `trim-check` hook writes these calls for writer subagents."""
+    import shutil
+    import subprocess
+
+    from . import checks
+
+    command = list(args.command)
+    if command and command[0] == "--":  # Windows PowerShell may drop or keep the separator
+        command = command[1:]
+    if not command:
+        print("usage: harness trim -n N -- <command> [args...]", file=sys.stderr)
+        return 2
+    exe = shutil.which(command[0]) or command[0]
+    try:
+        proc = subprocess.run([exe, *command[1:]], shell=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              stdin=subprocess.DEVNULL)
+    except OSError as e:
+        print(f"harness trim: could not run {command[0]}: {e}", file=sys.stderr)
+        return 127
+    out = proc.stdout.decode("utf-8", errors="replace")
+    text = checks.tail(out, args.lines) if args.lines > 0 else ""
+    if text:
+        print(text)
+    return proc.returncode
+
+
 def cmd_statusline(args: argparse.Namespace) -> int:
     from .statusline import main
 
@@ -378,8 +406,14 @@ def build_parser() -> argparse.ArgumentParser:
     d.set_defaults(fn=cmd_doctor)
 
     h = sub.add_parser("hook", help="hook entrypoint (used by .claude/settings.json)")
-    h.add_argument("name", choices=["guard-agent", "record", "subagent-start", "subagent-stop", "session-start"])
+    h.add_argument("name", choices=["guard-agent", "trim-check", "record", "subagent-start", "subagent-stop",
+                                    "session-start"])
     h.set_defaults(fn=cmd_hook)
+
+    tr = sub.add_parser("trim", help="run a check command and print only the last lines of its output (D-129)")
+    tr.add_argument("-n", "--lines", type=int, required=True, help="lines to keep (checks.worker_output_lines)")
+    tr.add_argument("command", nargs=argparse.REMAINDER, help="-- <command> [args...]")
+    tr.set_defaults(fn=cmd_trim)
 
     sub.add_parser("statusline", help="status line command").set_defaults(fn=cmd_statusline)
     sub.add_parser("mcp", help="run the MCP server on stdio").set_defaults(fn=cmd_mcp)

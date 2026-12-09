@@ -10,7 +10,15 @@ from typing import Any
 
 from harness import db, hooks, service, status
 from harness.hooks import correlate
-from tests.conftest import agent_payload, card, load_payload, make_plan, submit_and_approve, write_transcript
+from tests.conftest import (
+    agent_payload,
+    assert_allowed,
+    card,
+    load_payload,
+    make_plan,
+    submit_and_approve,
+    write_transcript,
+)
 
 REPORT = ("## Result: done\n## Changes\nsrc/t-001.py: Implemented T-001\n"
           "## Acceptance criteria\n0: met (test_a passes)\n1: met (test_b passes)\n## Open issues\nNone\n")
@@ -35,7 +43,7 @@ def dispatch(project: Path, task_id: str, role: str, agent_id: str, d: dict[str,
     prompt = f"TASK_ID: {task_id}\nROLE: {role}\nATTEMPT: {attempt}\n\n## Task card\n..."
     pre = agent_payload(prompt, subagent_type=d["dispatch"]["subagent_type"], model=d["model"], effort=d["effort"],
                         cwd=str(project), tool_use_id=tool_use_id)
-    assert run_hook("guard-agent", pre) is None
+    assert_allowed(run_hook("guard-agent", pre))
     start = load_payload("subagent_start")
     start.update(cwd=str(project), agent_id=agent_id, agent_type=d["dispatch"]["subagent_type"])
     run_hook("subagent-start", start)
@@ -196,7 +204,7 @@ def test_heuristic_correlation(project: Path, cfg, conn) -> None:  # type: ignor
     submit_and_approve(conn, project, cfg, make_plan(card("T-001")))
     d = service.route_task(conn, project, cfg, "T-001", "work")
     pre = agent_payload("TASK_ID: T-001\nROLE: work", model=d["model"], effort=d["effort"], cwd=str(project))
-    assert run_hook("guard-agent", pre) is None
+    assert_allowed(run_hook("guard-agent", pre))
     with db.tx(conn):
         run = correlate.find_run(conn, {"agent_id": "zzz", "agent_type": "implementer"})
     assert run and run["correlation"] == "heuristic"
@@ -238,7 +246,7 @@ def test_header_match_without_prior_claim_is_exact(project: Path, cfg, conn) -> 
     submit_and_approve(conn, project, cfg, make_plan(card("T-001")))
     d = service.route_task(conn, project, cfg, "T-001", "work")
     pre = agent_payload("TASK_ID: T-001\nROLE: work\nATTEMPT: 1", model=d["model"], effort=d["effort"], cwd=str(project))
-    assert run_hook("guard-agent", pre) is None  # no SubagentStart claim
+    assert_allowed(run_hook("guard-agent", pre))  # no SubagentStart claim
     tr = write_transcript(project / "_t" / "agent-x.jsonl", "TASK_ID: T-001\nROLE: work\nATTEMPT: 1", [("m", USAGE)])
     with db.tx(conn):
         run = correlate.find_run(conn, {"agent_id": "agent-x", "agent_type": "implementer",

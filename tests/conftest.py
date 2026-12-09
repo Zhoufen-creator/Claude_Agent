@@ -24,6 +24,7 @@ def card(tid: str, deps: list[str] | None = None, **kw: Any) -> dict[str, Any]:
         "title": f"Task {tid} title",
         "agent": "implementer",
         "description": "Implement the thing described for this task in detail.",
+        "context": ["docs/SPEC.md#Spec"],
         "acceptance_criteria": ["first criterion holds", "second criterion holds"],
         "checks": [],
         "files": [f"src/{tid.lower()}.py"],
@@ -95,3 +96,12 @@ def write_transcript(path: Path, prompt: str, usages: list[tuple[str, dict[str, 
         lines.append(rec)
     path.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")
     return path
+
+
+def assert_allowed(out: Any) -> None:
+    """A guard answer that lets the dispatch through: nothing (free agent) or `updatedInput` without a deny (D-129)."""
+    if out is None:
+        return
+    hso = out["hookSpecificOutput"]
+    assert hso.get("permissionDecision") != "deny", hso.get("permissionDecisionReason")
+    assert "updatedInput" in hso

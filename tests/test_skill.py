@@ -19,8 +19,8 @@ def test_skill_template_frontmatter_and_sections() -> None:
     text = config.template_text("skills/task-card/SKILL.md")
     fm = doctor.parse_frontmatter(text)
     assert fm and fm["name"] == "task-card" and fm["description"].startswith("How to write a harness task card")
-    for heading in ("# Writing harness task cards", "## Fields", "## Size", "## What the router reads",
-                    "## Fixing a card after needs_refinement", "## Before you submit"):
+    for heading in ("# Writing harness task cards", "## Fields", "## Size", "## The router",
+                    "## After needs_refinement", "## Example", "## Before you submit"):
         assert f"\n{heading}" in text
     assert not text.startswith("````") and "````" not in text  # the outer fence from the docs is not copied
 
@@ -34,7 +34,7 @@ def test_init_installs_skill(project: Path) -> None:
 def test_planner_template_preloads_skill_and_orchestrator_uses_it() -> None:
     planner = config.template_text("agents/planner.md")
     assert doctor.frontmatter_list(planner, "skills") == ["task-card"]
-    assert "following the preloaded `task-card` skill" in planner and "Run its checklist" in planner
+    assert "following the preloaded `task-card` skill" in planner and "Run the skill's checklist" in planner
     orch = config.template_text("agents/orchestrator.md")
     assert "use the\n      `task-card` skill" in orch and "returned `hint`" in orch
     for worker in ("implementer", "tester", "reviewer"):  # workers and the reviewer do not get it

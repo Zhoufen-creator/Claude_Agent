@@ -64,6 +64,13 @@ def build_server(root: Path, channel_on: bool = False) -> Any:
         return _run(lambda conn, cfg: service.route_task(conn, root, cfg, task_id, role, override))
 
     @server.tool()
+    def get_ready_batch() -> str:
+        """Ready tasks that may run now, in parallel: `batch` (route and dispatch each one, in one message), `held`
+        with the reason (related to a running or chosen task, or no free slot), and `running`. Call it again when a
+        task finishes. Unclear pairs are checked once per plan (Jev, if enabled)."""
+        return _run(lambda conn, cfg: service.get_ready_batch(conn, cfg))
+
+    @server.tool()
     def decide_task(task_id: str, action: str, reason: str, notes: str | None = None) -> str:
         """Record the orchestrator's decision for a task: accept | retry | refine | abandon, with a reason.
         notes: guidance for the next attempt (retry only). accept requires passing checks and, when required,

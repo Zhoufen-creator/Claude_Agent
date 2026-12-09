@@ -35,13 +35,31 @@ def _json_path(parts: Any) -> str:
     return out
 
 
-def validate(plan: Any, cfg: dict[str, Any], root: Path) -> list[dict[str, str]]:
-    """Every problem found, one entry each, with an actionable fix."""
+def _legacy_context_error(err: Any, plan: Any, legacy: set[str]) -> bool:
+    """A done task stored before v0.11 has no `context` and its card cannot change (D-129): not an error."""
+    path = list(err.absolute_path)
+    if err.validator != "required" or "'context'" not in err.message or len(path) != 2 or path[0] != "tasks":
+        return False
+    try:
+        return plan["tasks"][path[1]].get("id") in legacy
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return False
+
+
+def validate(plan: Any, cfg: dict[str, Any], root: Path, legacy: set[str] | None = None) -> list[dict[str, str]]:
+    """Every problem found, one entry each, with an actionable fix.
+
+    `legacy`: ids of done tasks whose stored card has no `context` (plans from before v0.11).
+    """
     import jsonschema  # local import keeps hook start-up fast
+
+    from . import context as ctx
 
     problems: list[dict[str, str]] = []
     validator = jsonschema.Draft202012Validator(load_schema())
     for err in sorted(validator.iter_errors(plan), key=lambda e: list(e.absolute_path)):
+        if legacy and _legacy_context_error(err, plan, legacy):
+            continue
         problems.append(_problem(_json_path(err.absolute_path), err.message, _schema_fix(err)))
     if not isinstance(plan, dict) or not isinstance(plan.get("tasks"), list):
         return problems
@@ -58,6 +76,7 @@ def validate(plan: Any, cfg: dict[str, Any], root: Path) -> list[dict[str, str]]
     agents_dir = root / ".claude" / "agents"
     allowlist = cfg["checks"]["allowlist"]
     protect = cfg["protect"]["paths"]
+    files_of = {x.get("id"): x.get("files") or [] for x in tasks}
     for i, t in enumerate(tasks):
         for dep in t.get("depends_on", []) or []:
             if dep not in idset:
@@ -77,6 +96,16 @@ def validate(plan: Any, cfg: dict[str, Any], root: Path) -> list[dict[str, str]]
                 problems.append(_problem(f"plan.tasks[{i}].files[{j}]", f"{f} is a protected path",
                                          "agents never edit README.md, docs/**, harness.toml, .mcp.json or .claude/**; "
                                          "propose doc changes in reports/ instead"))
+        entries = t.get("context")
+        if isinstance(entries, list):
+            max_entries = cfg["dispatch"]["context_max_entries"]
+            if len(entries) > max_entries:
+                problems.append(_problem(f"plan.tasks[{i}].context", f"{len(entries)} context entries, limit "
+                                         f"{max_entries} (dispatch.context_max_entries)",
+                                         "keep the doc sections and files the worker must read first"))
+            dep_files = {f for d in (t.get("depends_on") or []) for f in files_of.get(d, []) if isinstance(f, str)}
+            for j, why, fix in ctx.problems(entries, root, cfg, dep_files):
+                problems.append(_problem(f"plan.tasks[{i}].context[{j}]", why, fix))
         agent = t.get("agent")
         allowed_agents = load_schema()["properties"]["tasks"]["items"]["properties"]["agent"]["enum"]
         if agent in allowed_agents and not (agents_dir / f"{agent}.md").is_file():
@@ -186,10 +215,13 @@ def submit(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_obj: 
                           "details": [_problem("new_plan", f"{current} has open tasks",
                                                "submit without new_plan to revise it, or abandon the open tasks "
                                                "with decide_task first")]}}
-    problems = validate(plan_obj, cfg, root)
     plan_id = None if new_plan else current
     if plan_id and not plan_open(conn, plan_id):
         plan_id = None
+    legacy = {r["task_id"] for r in db.rows(conn, "SELECT task_id, card_json FROM tasks WHERE plan_id = ? AND "
+                                                  "status = 'done'", (plan_id,))
+              if "context" not in json.loads(r["card_json"])} if plan_id else set()
+    problems = validate(plan_obj, cfg, root, legacy)
     if plan_id and not problems:
         # done tasks are frozen (INTEGRATION §3 submit_plan rules)
         done = {r["task_id"]: json.loads(r["card_json"]) for r in

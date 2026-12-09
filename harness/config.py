@@ -126,6 +126,12 @@ def validate(cfg: Config) -> list[str]:
         ("channel.poll_ms", cfg.get("channel", {}).get("poll_ms"), 1),
         ("channel.ack_timeout_s", cfg.get("channel", {}).get("ack_timeout_s"), 1),
         ("channel.max_message_chars", cfg.get("channel", {}).get("max_message_chars"), 1),
+        ("limits.max_parallel_writers", cfg.get("limits", {}).get("max_parallel_writers"), 1),
+        ("jev.max_pair_calls", cfg.get("jev", {}).get("max_pair_calls"), 0),
+        ("checks.worker_output_lines", cfg.get("checks", {}).get("worker_output_lines"), 1),
+        ("dispatch.context_max_entries", cfg.get("dispatch", {}).get("context_max_entries"), 1),
+        ("dispatch.context_max_chars", cfg.get("dispatch", {}).get("context_max_chars"), 1),
+        ("dispatch.repomap_max_lines", cfg.get("dispatch", {}).get("repomap_max_lines"), 1),
     ):
         if not _is_int(value) or value < minimum:
             p.append(f"{key} must be an integer >= {minimum}")
@@ -134,8 +140,52 @@ def validate(cfg: Config) -> list[str]:
         p.append("plan.session_idle_s must not exceed plan.session_max_s")
     if cfg.get("dashboard", {}).get("host") not in ("127.0.0.1", "localhost", "::1"):
         p.append("dashboard.host must be a loopback address (NFR-1)")
+    pr = cfg.get("jev", {}).get("pair_related_min")
+    if not isinstance(pr, (int, float)) or isinstance(pr, bool) or not 0 <= pr <= 1:
+        p.append("jev.pair_related_min must be a number from 0 to 1")
     if not isinstance(cfg.get("channel", {}).get("enabled"), bool):
         p.append("channel.enabled must be true or false")
     if cfg.get("dashboard", {}).get("browser") not in BROWSERS:
         p.append(f"dashboard.browser must be one of {', '.join(BROWSERS)}")
+    p += _validate_summary(cfg.get("summary", {}))
+    return p
+
+
+def is_loopback_url(url: Any) -> bool:
+    """True for an http(s) URL whose host is a loopback address (D-128: card text stays on the owner's machine)."""
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    if not isinstance(url, str):
+        return False
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https") or not host:
+        return False
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _validate_summary(s: dict[str, Any]) -> list[str]:
+    p: list[str] = []
+    for key in ("enabled", "disable_thinking"):
+        if not isinstance(s.get(key), bool):
+            p.append(f"summary.{key} must be true or false")
+    if not is_loopback_url(s.get("endpoint")):
+        p.append("summary.endpoint must be an http URL on a loopback address (localhost, 127.0.0.1 or ::1): "
+                 "card text never leaves the owner's machine (D-128)")
+    for key in ("model", "language"):
+        if not isinstance(s.get(key), str) or not s.get(key, "").strip():
+            p.append(f"summary.{key} must be a non-empty string")
+    for key in ("timeout_s", "probe_timeout_s"):
+        t = s.get(key)
+        if not isinstance(t, (int, float)) or isinstance(t, bool) or t <= 0:
+            p.append(f"summary.{key} must be a number > 0")
     return p

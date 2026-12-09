@@ -52,3 +52,27 @@
 </table>
 {% else %}<p class="muted">Nothing sent to the orchestrator yet.</p>{% endif %}
 {%- endmacro %}
+
+{% macro card_detail(t) -%}
+<div class="rt-body card-original">
+  <p><strong>{{ t.title }}</strong> <span class="muted small">· {{ t.agent }} · review {{ t.review or 'auto' }}{% if t.depends_on %} · after {{ t.depends_on | join(', ') }}{% endif %}</span></p>
+  <p>{{ t.description }}</p>
+  {% if t.context %}<div class="small"><strong>Context:</strong><ul>{% for c in t.context %}<li class="mono">{{ c }}</li>{% endfor %}</ul></div>{% endif %}
+  <div class="small"><strong>Files:</strong> <span class="mono">{{ (t.files or []) | join(', ') or '-' }}</span></div>
+  <div class="small"><strong>Acceptance criteria:</strong><ol>{% for c in t.acceptance_criteria or [] %}<li>{{ c }}</li>{% endfor %}</ol></div>
+  <div class="small"><strong>Checks:</strong> {% for c in t.checks or [] %}<code>{{ c }}</code> {% else %}-{% endfor %}</div>
+</div>
+{%- endmacro %}
+
+{# Owner summary of one card (D-128). With `src` it is a placeholder that loads the summary once (hx-preserve keeps
+   it across the page's polling); without, it renders `s` (a summary or none) with the original card under Chi tiết. #}
+{% macro summary_block(t, s=none, src=none, model=none) -%}
+<div class="owner-summary" id="sum-{{ t.id }}" hx-preserve="true"{% if src %} hx-get="{{ src }}" hx-trigger="load" hx-swap="outerHTML"{% endif %}>
+  {% if src %}<div class="small muted">Đang tóm tắt…</div>
+  {% elif s %}<div class="sum-main"><strong>Việc chính:</strong> {{ s.main | ticks }}</div>
+  <div class="sum-steps"><strong>Sẽ làm:</strong><ul>{% for x in s.steps %}<li>{{ x | ticks }}</li>{% endfor %}</ul></div>
+  <div class="small muted">Tóm tắt do máy viết{% if model %} ({{ model }}){% endif %}: xem bản gốc trong Chi tiết khi cần.</div>
+  {% else %}<div class="small muted">chưa có bản tóm tắt</div>{% endif %}
+  <details class="card-detail"{% if not src and not s %} open{% endif %}><summary>Chi tiết</summary>{{ card_detail(t) }}</details>
+</div>
+{%- endmacro %}

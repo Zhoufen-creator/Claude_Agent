@@ -23,7 +23,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
 from .. import config, db, owner, pin, registry
-from . import approval, queries
+from . import approval, queries, summary
 
 HERE = Path(__file__).resolve().parent
 APP_ID = "cc-harness"
@@ -65,6 +65,18 @@ def _report(text: str | None) -> Markup:
     return Markup("").join(out)
 
 
+def _ticks(text: str | None) -> Markup:
+    """Summary text: `path` and `command` spans in backticks become <code> (everything else escaped)."""
+    parts = (text or "").split("`")
+    out = []
+    for i, part in enumerate(parts):
+        if i % 2 == 1 and i < len(parts) - 1:
+            out.append(Markup("<code>{}</code>").format(part))
+        else:
+            out.append(Markup("{}").format(part if i % 2 == 0 else "`" + part))
+    return Markup("").join(out)
+
+
 def _pct(v: Any) -> str:
     return "-" if v is None else f"{v:.0f}%"
 
@@ -79,6 +91,8 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
     templates.env.filters["pct"] = _pct
     templates.env.filters["reset"] = _reset
     templates.env.filters["report"] = _report
+    templates.env.filters["ticks"] = _ticks
+    templates.env.globals["dict"] = dict
     templates.env.globals["pages"] = PAGES
     # cache-busting: the browser must not keep an old stylesheet after an upgrade
     templates.env.globals["asset_v"] = int(max(f.stat().st_mtime for f in (HERE / "static").iterdir()))
@@ -340,7 +354,21 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         d = with_conn(root, cfg, lambda c: queries.task_page(c, cfg, task_id, root))
         if d is None:
             raise HTTPException(404, f"unknown task {task_id}")
-        return partial(request, "p_task.html", {"d": d, "base": f"/projects/{pid}"})
+        return partial(request, "p_task.html", {"d": d, "base": f"/projects/{pid}",
+                                                "summary_on": bool(cfg["summary"]["enabled"])})
+
+    @app.get("/projects/{pid}/p/summary/{task_id}", response_class=HTMLResponse)
+    def p_summary(request: Request, pid: int, task_id: str, revision: int | None = None) -> HTMLResponse:
+        """One card's owner summary (D-128): from the cache, else one Ollama call; the English card on failure."""
+        _, root = project(pid)
+        cfg = project_cfg(root)
+        card = with_conn(root, cfg, lambda c: queries.card_of(c, task_id, revision))
+        if card is None:
+            raise HTTPException(404, f"unknown task {task_id}")
+        s = summary.get(cfg, card)
+        t = {**card, "id": task_id, "review": card.get("review", "auto")}
+        return templates.TemplateResponse(request, "_summary.html", {"t": t, "s": s,
+                                                                     "model": cfg["summary"]["model"]})
 
     @app.get("/projects/{pid}/p/activity", response_class=HTMLResponse)
     def p_activity(request: Request, pid: int) -> HTMLResponse:
@@ -373,8 +401,13 @@ def serve(cfg: dict[str, Any], port: int | None = None) -> None:
     pid_file = registry.app_dir() / PID_NAME
     pid_file.parent.mkdir(parents=True, exist_ok=True)
     pid_file.write_text(str(os.getpid()), encoding="utf-8")
+    from .prefetch import Prefetcher
+
+    prefetcher = Prefetcher(cfg)  # summarises newly proposed revisions in the background (D-130)
+    prefetcher.start()
     try:
         uvicorn.run(create_app(cfg), host=host, port=port, log_level="warning")
     finally:
+        prefetcher.stop()
         if pid_file.exists() and pid_file.read_text(encoding="utf-8").strip() == str(os.getpid()):
             pid_file.unlink()
