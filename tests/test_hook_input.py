@@ -106,3 +106,35 @@ def test_subagent_stop_saves_handback_report_and_checks_pass(project: Path, cfg,
     assert stop(project, "agent-w1", "implementer", tr, "") is None  # no block: report_valid passed
     report = (project / ".harness" / "runs" / "T-001" / "a1" / "report.md").read_text(encoding="utf-8")
     assert "Implemented T-001" in report
+
+
+def test_handback_recorded_before_the_transcript_is_written(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
+    """SubagentStop can fire before Claude Code writes the hand-back call to the transcript (T-009, 2026-12-09):
+    the report then comes from the hand-back call the record hook saw."""
+    from harness import service
+    from tests.conftest import load_payload, make_plan, submit_and_approve
+    from tests.test_flow import REPORT, dispatch, run_hook, stop
+
+    submit_and_approve(conn, project, cfg, make_plan(card("T-001", checks=[])))
+    d = service.route_task(conn, project, cfg, "T-001", "work")
+    tr = dispatch(project, "T-001", "work", "agent-w1", d)  # transcript without the hand-back
+    post = load_payload("post_agent")
+    post.update(cwd=str(project), agent_id="agent-w1", agent_type="implementer", hook_event_name="PostToolUse",
+                tool_name="SubagentHandback", tool_input={"message": REPORT + ("x" * 5000)},
+                tool_response={"success": True}, tool_use_id="toolu_h")
+    run_hook("record", post)
+    assert stop(project, "agent-w1", "implementer", tr, "") is None  # report_valid passed
+    report = (project / ".harness" / "runs" / "T-001" / "a1" / "report.md").read_text(encoding="utf-8")
+    assert "Implemented T-001" in report and report.rstrip().endswith("x")  # whole, not cut at max_payload_chars
+
+
+def test_stop_without_transcript_and_dispatch_is_not_an_alert(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
+    from tests.test_flow import stop
+
+    stop(project, "helper-1", "orchestrator", project / "nope" / "agent-helper-1.jsonl")
+    assert db.one(conn, "SELECT id FROM alerts WHERE kind='uncorrelated_subagent'") is None
+    real = project / "t" / "agent-x.jsonl"
+    real.parent.mkdir(parents=True)
+    real.write_text("{}\n", encoding="utf-8")
+    stop(project, "x", "Explore", real)
+    assert db.one(conn, "SELECT id FROM alerts WHERE kind='uncorrelated_subagent'") is not None
