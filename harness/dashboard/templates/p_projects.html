@@ -9,7 +9,14 @@
 <div class="projects">
 {% for p in items %}{% set s = p.summary %}
 <div class="proj-wrap">
-<button type="button" class="proj-remove" data-remove="{{ p.id }}" data-name="{{ p.name }}" title="Remove {{ p.name }} from this list (its files stay)" aria-label="Remove {{ p.name }}">×</button>
+<div class="proj-menu">
+  <button type="button" class="proj-menu-btn" data-menu aria-haspopup="menu" aria-expanded="false" title="Options for {{ p.name }}" aria-label="Options for {{ p.name }}">&#8942;</button>
+  <div class="proj-menu-list" role="menu" hidden>
+    <button type="button" role="menuitem" data-rename="{{ p.id }}" data-name="{{ p.name }}">Rename</button>
+    <button type="button" role="menuitem" disabled title="Coming soon">Edit</button>
+    <button type="button" role="menuitem" class="danger" data-remove="{{ p.id }}" data-name="{{ p.name }}" title="Remove {{ p.name }} from this list (its files stay)">Delete</button>
+  </div>
+</div>
 <a class="proj" href="/projects/{{ p.id }}{{ '/approval' if s and s.state == 'awaiting approval' else ('/inbox' if s and s.open_questions else '') }}" title="{{ p.root }}">
   <div class="top">
     <span class="name">{{ p.name }}</span>

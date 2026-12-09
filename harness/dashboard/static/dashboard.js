@@ -16,29 +16,80 @@
     toastTimer = setTimeout(function () { t.hidden = true; }, 6000);
   }
 
-  /* ---------- all projects: remove a card (unregister only; files and database stay) */
-  document.addEventListener("click", function (e) {
-    var btn = e.target.closest && e.target.closest("[data-remove]");
-    if (!btn) return;
-    e.preventDefault();
-    var name = btn.dataset.name;
-    if (!window.confirm("Remove " + name + " from the project list?\n\nOnly the list entry goes: the folder, its " +
-                        "files and its harness database stay. Running harness in that folder adds it back.")) return;
-    fetch("/projects/" + btn.dataset.remove + "/remove", {
-      method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: "{}"
+  /* ---------- all projects: card options menu (rename, edit, delete) */
+  function openMenu() { return document.querySelector(".proj-menu-btn[aria-expanded='true']"); }
+  function closeMenus() {
+    document.querySelectorAll(".proj-menu-btn[aria-expanded='true']").forEach(function (b) {
+      b.setAttribute("aria-expanded", "false");
+      var list = b.parentNode.querySelector(".proj-menu-list");
+      if (list) list.hidden = true;
+    });
+  }
+  // polling would replace the card list under an open menu or a rename prompt
+  document.body.addEventListener("htmx:beforeRequest", function (e) {
+    if (openMenu() && e.detail && e.detail.elt && e.detail.elt.id === "live") e.preventDefault();
+  });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeMenus(); });
+
+  function postJSON(url, body) {
+    return fetch(url, {
+      method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
     }).then(function (r) {
       return r.json().then(function (j) { return {status: r.status, body: j}; });
     }).then(function (res) {
       if (res.status === 401 && res.body.login) {
         if (window.confirm(res.body.message + " Open the login page?")) window.location.href = res.body.login;
-        return;
+        return null;
       }
       toast(res.body.message, res.body.ok ? "ok" : "err");
-      if (res.body.ok) {
-        var wrap = btn.closest(".proj-wrap");
-        if (wrap) wrap.remove();
+      return res.body.ok ? res.body : null;
+    }).catch(function () { toast("Could not reach the dashboard server", "err"); return null; });
+  }
+
+  document.addEventListener("click", function (e) {
+    var t = e.target.closest ? e.target : null;
+    if (!t) return;
+    var toggle = t.closest("[data-menu]");
+    if (toggle) {
+      e.preventDefault();
+      var wasOpen = toggle.getAttribute("aria-expanded") === "true";
+      closeMenus();
+      if (!wasOpen) {
+        toggle.setAttribute("aria-expanded", "true");
+        toggle.parentNode.querySelector(".proj-menu-list").hidden = false;
       }
-    }).catch(function () { toast("Could not reach the dashboard server", "err"); });
+      return;
+    }
+    var rename = t.closest("[data-rename]");
+    var remove = t.closest("[data-remove]");
+    if (!t.closest(".proj-menu")) { closeMenus(); return; }
+    if (!rename && !remove) return;
+    e.preventDefault();
+    var btn = rename || remove;
+    var name = btn.dataset.name;
+    if (rename) {
+      var next = window.prompt("New name for " + name + ":", name);
+      closeMenus();
+      if (next === null) return;
+      next = next.trim();
+      if (!next || next === name) return;
+      postJSON("/projects/" + btn.dataset.rename + "/rename", {name: next}).then(function (ok) {
+        if (!ok) return;
+        var wrap = btn.closest(".proj-wrap");
+        var label = wrap && wrap.querySelector(".proj .name");
+        if (label) label.textContent = ok.name;
+        if (wrap) wrap.querySelectorAll("[data-name]").forEach(function (el) { el.dataset.name = ok.name; });
+      });
+      return;
+    }
+    closeMenus();
+    if (!window.confirm("Delete " + name + " from the project list?\n\nOnly the list entry goes: the folder, its " +
+                        "files and its harness database stay. Running harness in that folder adds it back.")) return;
+    postJSON("/projects/" + btn.dataset.remove + "/remove", {}).then(function (ok) {
+      if (!ok) return;
+      var wrap = btn.closest(".proj-wrap");
+      if (wrap) wrap.remove();
+    });
   });
 
   if (!H.base) return;  // the rest is for project pages

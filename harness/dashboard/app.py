@@ -357,6 +357,33 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
             return JSONResponse({"ok": False, "message": f"unknown project {pid}"}, status_code=404)
         return JSONResponse({"ok": True, "message": f"Removed {p['name']} from the list"})
 
+    @app.post("/projects/{pid}/rename")
+    async def project_rename(request: Request, pid: int) -> JSONResponse:
+        """Rename a project on the list (owner session, same origin). Only the shown name changes."""
+        p = registry.get(pid, server_cfg)
+        refused = refuse_request(request)
+        if refused:
+            return JSONResponse({"ok": False, "message": bytes(refused.body).decode()}, status_code=403)
+        if session_of(request) is None:
+            return JSONResponse({"ok": False, "login": "/login?next=/",
+                                 "message": "Log in with the owner PIN to rename projects."}, status_code=401)
+        if not (request.headers.get("content-type") or "").startswith("application/json"):
+            return JSONResponse({"ok": False, "message": "expected a JSON request"}, status_code=415)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        name = " ".join(str(body.get("name", "")).split()) if isinstance(body, dict) else ""
+        limit = server_cfg["dashboard"]["project_name_max_chars"]
+        if not name:
+            return JSONResponse({"ok": False, "message": "give a name"}, status_code=400)
+        if len(name) > limit:
+            return JSONResponse({"ok": False, "message": f"the name has {len(name)} characters; the limit is {limit}"
+                                                        " (dashboard.project_name_max_chars)"}, status_code=400)
+        if p is None or not registry.rename(pid, name, server_cfg):
+            return JSONResponse({"ok": False, "message": f"unknown project {pid}"}, status_code=404)
+        return JSONResponse({"ok": True, "name": name, "message": f"Renamed {p['name']} to {name}"})
+
     @app.get("/projects/{pid}/p/badges")
     def p_badges(pid: int) -> JSONResponse:
         """Counts for the navigation badges; zeros when the project has no database yet."""

@@ -141,6 +141,7 @@ start_timeout_s = 15                  # `harness up` waits this long for a backg
 start_poll_s = 0.25
 page_token_ttl_s = 1800              # review and inbox form tokens: single use, held in server memory (D-125)
 owner_rows = 20                      # inbox and review pages list this many recent owner messages (D-126)
+project_name_max_chars = 80          # longest project name the all-projects Rename accepts
 
 [recording]
 max_payload_chars = 4000

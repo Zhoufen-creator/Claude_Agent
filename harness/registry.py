@@ -118,3 +118,12 @@ def remove(pid: int, cfg: dict[str, Any]) -> bool:
         return conn.execute("DELETE FROM projects WHERE id=?", (pid,)).rowcount > 0
     finally:
         conn.close()
+
+
+def rename(pid: int, name: str, cfg: dict[str, Any]) -> bool:
+    """Change the name shown on the dashboard; `register` keeps it when the project is seen again."""
+    conn = connect(cfg)
+    try:
+        return conn.execute("UPDATE projects SET name=? WHERE id=?", (name, pid)).rowcount > 0
+    finally:
+        conn.close()
