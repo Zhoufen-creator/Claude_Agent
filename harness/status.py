@@ -94,6 +94,10 @@ def latest_snapshot(conn: sqlite3.Connection) -> dict[str, Any] | None:
     return db.one(conn, "SELECT * FROM usage_snapshots ORDER BY id DESC LIMIT 1")
 
 
+RESET_MOVE_S = 3600  # the weekly reset time moving forward by more than this is a new week
+RESET_DROP_PCT = 10.0  # without reset times, a drop larger than this is a new week
+
+
 def plan_weekly_share(conn: sqlite3.Connection, plan_id: str | None) -> float | None:
     """Weekly % used since the plan started; a weekly reset starts a new segment and segments are summed."""
     if not plan_id:
@@ -105,16 +109,27 @@ def plan_weekly_share(conn: sqlite3.Connection, plan_id: str | None) -> float | 
                           " WHERE ts >= ? AND seven_day_pct IS NOT NULL ORDER BY id", (start["ts"],))
     if not snaps:
         return None
+    # Several Claude Code sessions write snapshots, and one may lag behind another (58% after 59%). A small drop is
+    # that noise, not a reset: each segment counts from its start to its highest value. A weekly reset is the reset
+    # time moving forward (by about a week); without reset times, only a large drop counts as one.
     total = 0.0
-    seg_start = snaps[0]["seven_day_pct"]
-    prev = snaps[0]
+    seg_start = seg_max = float(snaps[0]["seven_day_pct"])
+    reset_at = snaps[0]["seven_day_resets_at"] or 0
     for s in snaps[1:]:
-        reset = (s["seven_day_resets_at"] or 0) != (prev["seven_day_resets_at"] or 0) or s["seven_day_pct"] < prev["seven_day_pct"]
+        pct = float(s["seven_day_pct"])
+        r = s["seven_day_resets_at"] or 0
+        if r and reset_at:
+            reset = r - reset_at > RESET_MOVE_S
+        else:
+            reset = pct < seg_max - RESET_DROP_PCT
         if reset:
-            total += max(0.0, prev["seven_day_pct"] - seg_start)
-            seg_start = 0.0
-        prev = s
-    total += max(0.0, prev["seven_day_pct"] - seg_start)
+            total += max(0.0, seg_max - seg_start)
+            seg_start, seg_max = 0.0, pct
+        else:
+            seg_max = max(seg_max, pct)
+        if r:
+            reset_at = max(reset_at, r)
+    total += max(0.0, seg_max - seg_start)
     return round(total, 2)
 
 
