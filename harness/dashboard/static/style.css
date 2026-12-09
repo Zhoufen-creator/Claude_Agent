@@ -201,14 +201,6 @@ table.deliveries .msg { max-height: 6em; overflow: auto; }
 .owner-summary details.card-detail > summary { cursor: pointer; color: var(--ink-2); font-size: 0.9em; }
 .card-original ul { margin: 4px 0 0 18px; padding: 0; }
 
-/* compact plan bar (board and task list): one line, full goal on hover */
-.plan-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 12px; background: var(--surface);
-  border: 1px solid var(--line); border-radius: 10px; }
-.plan-bar .goal-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.plan-bar .plan-pct { font-size: 12px; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.plan-bar + .segbar { margin-top: 8px; }
-.plan-bar + table, .plan-bar + p { margin-top: 12px; }
-
 /* navigation badges */
 nav a .badge { margin-left: 6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font-size: 11px;
   font-weight: 700; line-height: 18px; text-align: center; color: #fff; background: var(--critical);
@@ -227,3 +219,11 @@ nav a .badge[hidden] { display: none; }
   background: var(--surface); border: 1px solid var(--line); box-shadow: 0 4px 16px var(--ring); font-size: 13px; }
 #toast.err { border-color: var(--critical); }
 #toast.ok { border-color: var(--good); }
+
+/* all projects: remove a card */
+.proj-wrap { position: relative; }
+.proj-wrap .proj .top { padding-right: 26px; }
+.proj-remove { position: absolute; top: 12px; right: 10px; z-index: 1; width: 24px; height: 24px; padding: 0; border: 1px solid transparent;
+  border-radius: 6px; background: transparent; color: var(--ink-2); font-size: 16px; line-height: 1; cursor: pointer; opacity: .55; }
+.proj-wrap:hover .proj-remove { opacity: 1; }
+.proj-remove:hover, .proj-remove:focus-visible { color: var(--critical); border-color: var(--critical); opacity: 1; }

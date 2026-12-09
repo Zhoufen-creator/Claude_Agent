@@ -2,11 +2,6 @@
 {% if d is none or d.plan is none %}
 <p class="muted">No plan yet.</p>
 {% else %}
-<div class="plan-bar">
-  <span class="mono small muted">{{ d.plan.plan_id }} · r{{ d.plan.revision }} · {{ d.plan.status }}</span>
-  <span class="goal-line" title="{{ d.plan.goal }}">{{ d.plan.goal }}</span>
-  {% if d.tasks %}<span class="plan-pct">{{ d.tasks | selectattr('status', 'equalto', 'done') | list | length }}/{{ d.tasks | length }} done</span>{% endif %}
-</div>
 {% if not d.tasks %}<p class="muted">Tasks appear after you approve the plan.</p>{% else %}
 <table>
 <tr><th>Task</th><th>Title</th><th>Status</th><th>Done by</th><th>Model</th><th class="num">Attempt</th><th>Checks</th><th>Review</th></tr>

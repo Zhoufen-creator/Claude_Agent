@@ -132,7 +132,12 @@ def project_summary(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, 
     last = db.one(conn, "SELECT MAX(ts) AS ts FROM events")
     last_ts = last["ts"] if last else None
     age = db.age_s(last_ts)
-    alerts = db.one(conn, "SELECT SUM(level='warn') AS warn, SUM(level='error') AS error FROM alerts") or {}
+    # only problems still open: an error on a task that has since been done or abandoned is history, not news
+    closed = {t["task_id"] for t in status.tasks(conn, pid) if t["status"] in ("done", "abandoned")} if pid else set()
+    alerts = {"warn": 0, "error": 0}
+    for a in db.rows(conn, "SELECT level, task_id FROM alerts WHERE level IN ('warn','error')"):
+        if a["task_id"] not in closed:
+            alerts[a["level"]] += 1
     total = sum(counts.values())
     done = counts.get("done", 0)
     if running:
@@ -151,7 +156,7 @@ def project_summary(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, 
         groups[col] = groups.get(col, 0) + n
     segments = [{"key": k, "title": title, "n": groups.get(k, 0)} for k, title, _, _ in reversed(COLUMNS)]
     return {"plan": plan, "done": done, "total": total, "counts": counts, "running": running, "state": state,
-            "last_event": last_ts, "warn": alerts.get("warn") or 0, "error": alerts.get("error") or 0,
+            "last_event": last_ts, "warn": alerts["warn"], "error": alerts["error"],
             "segments": segments, "attention": groups.get("attention", 0), "proposed": proposed,
             **owner_state(conn, cfg)}
 

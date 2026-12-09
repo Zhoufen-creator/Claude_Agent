@@ -24,13 +24,6 @@
   {% endfor %}
 </div>
 {% else %}
-<div class="plan-bar">
-  <span class="mono small muted" title="From docs: {{ p.source_docs | join(', ') or '-' }}{% if p.planner %} · planned by {{ p.planner.model }} ({{ p.planner.effort }}){% endif %} · proposed {{ p.created_at | when }}{% if p.status == 'approved' %} · approved {{ p.decided_at | when }}{% endif %}">{{ p.plan_id }} · r{{ p.revision }}</span>
-  {% if p.status == 'approved' %}<span class="chip c-done">approved</span>{% elif p.status == 'proposed' %}<span class="chip c-awaiting">waiting for approval</span>{% else %}<span class="chip c-attention">{{ p.status }}</span>{% endif %}
-  <span class="goal-line" title="{{ p.goal }}">{{ p.goal }}</span>
-  {% if d.total %}<span class="plan-pct">{{ d.counts.done }}/{{ d.total }} done</span>{% endif %}
-</div>
-{% if d.total %}{{ segbar(d.segments, thin=true) }}{% endif %}
 {% if p.status == 'proposed' %}
 <div class="callout">New plan revision: <a href="{{ base }}/approval"><strong>review and approve</strong></a> · <code>harness plan approve {{ p.plan_id }}</code></div>
 {% elif p.status == 'rejected' %}

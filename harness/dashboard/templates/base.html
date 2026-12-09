@@ -28,9 +28,9 @@
   </div>
   {% endblock %}
 </main>
-{% if project %}<div id="toast" role="status" aria-live="polite" hidden></div>
-<script>window.HARNESS = {base: {{ base | tojson }}, page: {{ (page or "") | tojson }}, pollMs: {{ (poll_ms or 5000) | tojson }},
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<script>window.HARNESS = {base: {{ (base or "") | tojson }}, page: {{ (page or "") | tojson }}, pollMs: {{ (poll_ms or 5000) | tojson }},
   moves: {{ board_moves | tojson }}};</script>
-<script src="/static/dashboard.js?v={{ asset_v }}"></script>{% endif %}
+<script src="/static/dashboard.js?v={{ asset_v }}"></script>
 </body>
 </html>

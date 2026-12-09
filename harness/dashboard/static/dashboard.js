@@ -2,7 +2,6 @@
 (function () {
   "use strict";
   var H = window.HARNESS || {};
-  if (!H.base) return;
   var SEEN_KEY = "harness.seenAlert:" + H.base;
 
   /* ---------- toast */
@@ -16,6 +15,33 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.hidden = true; }, 6000);
   }
+
+  /* ---------- all projects: remove a card (unregister only; files and database stay) */
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest && e.target.closest("[data-remove]");
+    if (!btn) return;
+    e.preventDefault();
+    var name = btn.dataset.name;
+    if (!window.confirm("Remove " + name + " from the project list?\n\nOnly the list entry goes: the folder, its " +
+                        "files and its harness database stay. Running harness in that folder adds it back.")) return;
+    fetch("/projects/" + btn.dataset.remove + "/remove", {
+      method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: "{}"
+    }).then(function (r) {
+      return r.json().then(function (j) { return {status: r.status, body: j}; });
+    }).then(function (res) {
+      if (res.status === 401 && res.body.login) {
+        if (window.confirm(res.body.message + " Open the login page?")) window.location.href = res.body.login;
+        return;
+      }
+      toast(res.body.message, res.body.ok ? "ok" : "err");
+      if (res.body.ok) {
+        var wrap = btn.closest(".proj-wrap");
+        if (wrap) wrap.remove();
+      }
+    }).catch(function () { toast("Could not reach the dashboard server", "err"); });
+  });
+
+  if (!H.base) return;  // the rest is for project pages
 
   /* ---------- navigation badges */
   function setBadge(key, n, soft) {

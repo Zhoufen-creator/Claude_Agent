@@ -8,6 +8,8 @@
 {% else %}
 <div class="projects">
 {% for p in items %}{% set s = p.summary %}
+<div class="proj-wrap">
+<button type="button" class="proj-remove" data-remove="{{ p.id }}" data-name="{{ p.name }}" title="Remove {{ p.name }} from this list (its files stay)" aria-label="Remove {{ p.name }}">×</button>
 <a class="proj" href="/projects/{{ p.id }}{{ '/approval' if s and s.state == 'awaiting approval' else ('/inbox' if s and s.open_questions else '') }}" title="{{ p.root }}">
   <div class="top">
     <span class="name">{{ p.name }}</span>
@@ -33,6 +35,7 @@
   <div class="goal">{{ 'Folder was moved or deleted' if p.problem == 'folder not found' else ('Settings file has an error' if p.problem.startswith('harness.toml') else 'Nothing recorded yet') }}</div>
   {% endif %}
 </a>
+</div>
 {% endfor %}
 </div>
 {% endif %}

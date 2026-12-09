@@ -341,6 +341,22 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         data = with_conn(root, cfg, lambda c: queries.board(c, cfg))
         return partial(request, "p_overview.html", {"d": data, "cfg": cfg, "base": f"/projects/{pid}"})
 
+    @app.post("/projects/{pid}/remove")
+    async def project_remove(request: Request, pid: int) -> JSONResponse:
+        """Take a project off the list (owner session, same origin). Its folder and database are not touched."""
+        p = registry.get(pid, server_cfg)
+        refused = refuse_request(request)
+        if refused:
+            return JSONResponse({"ok": False, "message": bytes(refused.body).decode()}, status_code=403)
+        if session_of(request) is None:
+            return JSONResponse({"ok": False, "login": "/login?next=/",
+                                 "message": "Log in with the owner PIN to remove projects."}, status_code=401)
+        if not (request.headers.get("content-type") or "").startswith("application/json"):
+            return JSONResponse({"ok": False, "message": "expected a JSON request"}, status_code=415)
+        if p is None or not registry.remove(pid, server_cfg):
+            return JSONResponse({"ok": False, "message": f"unknown project {pid}"}, status_code=404)
+        return JSONResponse({"ok": True, "message": f"Removed {p['name']} from the list"})
+
     @app.get("/projects/{pid}/p/badges")
     def p_badges(pid: int) -> JSONResponse:
         """Counts for the navigation badges; zeros when the project has no database yet."""
