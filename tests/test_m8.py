@@ -59,7 +59,13 @@ Print a table.
 
 @pytest.fixture
 def spec(project: Path) -> Path:
+    """A project with a spec, and Context injection on: these tests cover the guard's `updatedInput` path, which
+    is off by default since auto mode refuses Agent calls a hook changed (workers call get_task_context)."""
     (project / "docs" / "SPEC.md").write_text(SPEC, encoding="utf-8")
+    toml = project / "harness.toml"
+    text = toml.read_text(encoding="utf-8")
+    assert "inject_context = false" in text
+    toml.write_text(text.replace("inject_context = false", "inject_context = true", 1), encoding="utf-8")
     return project
 
 
@@ -621,7 +627,7 @@ def test_review_page_shows_summary_and_original(project: Path, review, ollama) -
     client = logged_in(client_for(cfg))
     page = client.get(f"/projects/{pid}/approval").text
     for t in ("T-001", "T-002"):
-        assert f'hx-get="/projects/{pid}/p/summary/{t}?revision=1"' in page  # loads as an HTMX partial
+        assert f'data-summary-src="/projects/{pid}/p/summary/{t}?revision=1"' in page  # queued, one at a time
     assert ollama.requests == []  # the page itself never waits on Ollama
     html = summary_html(client, pid, "T-002")
     assert "Việc chính:" in html and "Làm việc: Task T-002 title" in html

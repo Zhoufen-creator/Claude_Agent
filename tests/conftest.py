@@ -46,6 +46,12 @@ def isolated_registry(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pyt
     return p
 
 
+@pytest.fixture(autouse=True)
+def no_paid_api_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests never call a paid API: drop the Jev key even when the owner's shell has one set."""
+    monkeypatch.delenv(config.defaults()["jev"]["api_key_env"], raising=False)
+
+
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("HARNESS_PROJECT", raising=False)

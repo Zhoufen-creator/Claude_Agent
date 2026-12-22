@@ -52,9 +52,9 @@ def test_inject_context_false_leaves_the_prompt_alone(spec: Path, cfg, conn) -> 
     assert run and run["outcome"] == "dispatched"
 
 
-def test_inject_context_defaults_to_true_and_must_be_bool() -> None:
+def test_inject_context_defaults_to_false_and_must_be_bool() -> None:
     cfg = config.defaults()
-    assert cfg["dispatch"]["inject_context"] is True
+    assert cfg["dispatch"]["inject_context"] is False  # auto mode refuses an Agent call a hook rewrote
     cfg["dispatch"]["inject_context"] = "no"
     assert "dispatch.inject_context must be true or false" in config.validate(cfg)
 

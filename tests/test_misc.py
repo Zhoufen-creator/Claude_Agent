@@ -230,6 +230,35 @@ def test_init_never_overwrites(tmp_path: Path) -> None:
     assert all("created" not in m for m in msgs2)
 
 
+def test_init_force_overwrites_and_keeps_toml_values(tmp_path: Path) -> None:
+    tpl = config.template_text("harness.toml")
+    old = (tpl.replace("max_parallel_writers = 3", "max_parallel_writers = 1")
+           .replace('implementer = { model = "sonnet", effort = "medium" }',
+                    'implementer = { model = "opus", effort = "medium" }')
+           .replace("[budget]", "[budget]\nplan_weekly_share = 50")
+           .replace('paths = ["README.md", "docs/"]', 'paths = ["README.md", "docs/", "spec/"]'))
+    (tmp_path / "harness.toml").write_text(old, encoding="utf-8")
+    reviewer = tmp_path / ".claude" / "agents" / "reviewer.md"
+    reviewer.parent.mkdir(parents=True)
+    reviewer.write_text("# old\n", encoding="utf-8")
+    cli.init_project(tmp_path)
+    assert (tmp_path / "harness.toml.harness-suggested").exists()
+
+    msgs = cli.init_project(tmp_path, force=True)
+    assert reviewer.read_text(encoding="utf-8") == config.template_text("agents/reviewer.md")
+    assert (reviewer.parent / "reviewer.md.bak").read_text(encoding="utf-8") == "# old\n"
+    assert not (tmp_path / "harness.toml.harness-suggested").exists()
+    cfg = config.load(tmp_path)
+    assert cfg["limits"]["max_parallel_writers"] == 1
+    assert cfg["routing"]["fallback"]["implementer"] == {"model": "opus", "effort": "medium"}
+    assert cfg["docs"]["paths"] == ["README.md", "docs/", "spec/"]
+    assert "plan_weekly_share" not in cfg["budget"]
+    text = (tmp_path / "harness.toml").read_text(encoding="utf-8")
+    assert "max_parallel_writers = 1              # D-128" in text
+    assert any("dropped keys" in m and "budget.plan_weekly_share" in m for m in msgs)
+    assert all(not m.startswith("updated") for m in cli.init_project(tmp_path, force=True))
+
+
 def test_doctor_on_initialised_repo(project: Path) -> None:
     rep = doctor.run(project, offline=True)
     by = {name: (lv, msg) for lv, name, msg in rep.items}
@@ -381,7 +410,8 @@ def test_mcp_tools_registered(project: Path) -> None:
     server = build_server(project)
     tools = asyncio.run(server.list_tools())
     names = {t.name for t in tools}
-    assert names == {"submit_plan", "get_status", "get_ready_batch", "route_task", "decide_task", "submit_review", "ask_owner"}
+    assert names == {"submit_plan", "get_status", "get_ready_batch", "route_task", "decide_task", "submit_review", "ask_owner",
+                     "get_task_context"}
     assert not any("approve" in n for n in names)
 
 
