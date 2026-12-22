@@ -91,3 +91,8 @@ def record(conn: sqlite3.Connection, cfg: dict[str, Any], payload: dict[str, Any
 
     rec = cfg["recording"]
     db.with_retry(write, rec["db_retries"], rec["db_retry_delay_s"])
+    if ev == "Stop" and not payload.get("agent_id"):
+        # the main session's turn ended: an Agent call of it that never started a subagent was refused
+        from ..resume import release_unstarted
+
+        db.with_retry(lambda: release_unstarted(conn), rec["db_retries"], rec["db_retry_delay_s"])

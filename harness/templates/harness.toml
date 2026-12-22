@@ -108,6 +108,7 @@ allowlist = ["pytest", "uv run pytest", "python -m pytest", "ruff check", "ruff 
 timeout_s = 300
 total_timeout_s = 840                 # must stay below the subagent-stop hook timeout (900 s)
 max_fix_rounds = 2
+review_reminders = 1                  # a reviewer that stops with no recorded verdict is sent back this many times
 feedback_lines = 60
 worker_output_lines = 60              # D-129: a worker's own check runs keep only the last N lines (`harness trim`)
 
@@ -115,8 +116,9 @@ worker_output_lines = 60              # D-129: a worker's own check runs keep on
 context_max_entries = 8               # entries allowed in a card's `context` (plan validation)
 context_max_chars = 12000             # doc text inlined per dispatch; longer sections are cut with a note
 repomap_max_lines = 300               # .harness/repomap.md is cut to this many lines
-inject_context = true                 # false: the guard never rewrites the Agent prompt (auto mode refuses a
-                                      # prompt changed after it was approved)
+inject_context = false                # true: the guard adds ## Context to the Agent prompt (updatedInput). Auto mode
+                                      # refuses a call a hook changed after its review, so by default workers fetch it
+                                      # with get_task_context instead
 
 [summary]                             # D-128: owner-facing card summaries on the dashboard (ARCHITECTURE §10.7)
 enabled = true

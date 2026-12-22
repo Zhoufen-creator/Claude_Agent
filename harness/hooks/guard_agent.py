@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from .. import batch, db, status
+from .. import batch, db, resume, status
 from .. import context as ctx
 from .. import plan as planmod
 from .. import platform as plat
@@ -101,6 +101,8 @@ def evaluate(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload:
         return deny("nested dispatch is not allowed: only the orchestrator (main session) dispatches subagents. "
                     "Finish your own task and report back instead.")
 
+    # an earlier dispatch refused after this guard allowed it left a run that will never start: undo it first
+    resume.release_unstarted(conn)
     pid = planmod.current_plan_id(conn)
     free = cfg["agents"]["free"]
 
@@ -149,6 +151,10 @@ def evaluate(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload:
     st = t["effective_status"]
     ok_status = ("ready", "routed") if role == "work" else ("awaiting_decision",)
     if st not in ok_status:
+        if resume.has_unstarted(conn, task_id, role):
+            return deny(f"{task_id} is {st}, but its earlier {role} dispatch has not started a subagent. If Claude Code "
+                        f"refused that Agent call, call route_task({task_id!r}, {role!r}) again: it releases a dispatch "
+                        "that never started. Then dispatch with the new decision.")
         return deny(f"{task_id} is {st}; a {role} dispatch needs status {' or '.join(ok_status)}.")
 
     # 5. dependencies

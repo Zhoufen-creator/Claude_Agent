@@ -54,12 +54,29 @@ def get_status(conn: sqlite3.Connection, cfg: dict[str, Any], verbose: bool = Fa
     if ack:
         owner.ack(conn, list(ack))
     owner.check_unseen(conn, cfg)
+    resume.release_unstarted(conn)
     return status.get_status(conn, cfg, verbose)
 
 
 def ask_owner(conn: sqlite3.Connection, cfg: dict[str, Any], kind: str, question: str, task_id: str | None = None,
               options: list[str] | None = None) -> dict[str, Any]:
     return owner.ask(conn, cfg, kind, question, task_id, options)
+
+
+def get_task_context(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], task_id: str) -> dict[str, Any]:
+    """The `## Context` section of a task card (doc sections inlined, files to read first), for workers and
+    reviewers whose prompt has none: the guard no longer adds it when `dispatch.inject_context` is false,
+    because auto mode refuses an Agent call whose prompt a hook changed (ARCHITECTURE §8.3)."""
+    from . import context as ctx
+
+    pid = planmod.current_plan_id(conn)
+    if not pid:
+        return err("no_plan", "no plan exists")
+    t = status.task(conn, pid, task_id)
+    if t is None:
+        return err("unknown_task", f"{task_id} is not in plan {pid}")
+    card = json.loads(t["card_json"])
+    return {"task_id": task_id, "context": ctx.section(root, cfg, card.get("context"))}
 
 
 # ---------------------------------------------------------------- route_task
@@ -115,6 +132,9 @@ def route_task(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], task_i
                override: dict[str, Any] | None = None, jev: JevClient | None = None) -> dict[str, Any]:
     if role not in ("work", "review"):
         return err("invalid_role", "role must be 'work' or 'review'")
+    # routing the same task and role again means the earlier Agent call came back: if it never started a
+    # subagent (refused after the guard allowed it), release that run so the task can be dispatched again
+    released = resume.release_unstarted(conn, task_id, role)
     pid, e = _approved_plan(conn)
     if e:
         return e
@@ -178,7 +198,9 @@ def route_task(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], task_i
     review_required = d.review_required if role == "work" else False
     if role == "work" and card.get("review") == "required":
         review_required = True
-    return {
+    note = ({"released": f"the earlier {role} dispatch of {task_id} never started a subagent; it was released"}
+            if any(r["task_id"] == task_id for r in released) else {})
+    return {**note,
         "decision_id": decision_id, "task_id": task_id, "role": role, "attempt": attempt,
         "model": d.model, "effort": d.effort, "source": source, "review_required": review_required,
         "signals": signals, "override_reason": d.override_reason,
@@ -278,6 +300,10 @@ def submit_review(conn: sqlite3.Connection, cfg: dict[str, Any], task_id: str, a
         return err("invalid_review", "review rejected",
                    ["criteria must be a list of {index, met, evidence} objects with an integer index"])
     idx = sorted(c["index"] for c in criteria)
+    if n and idx == list(range(1, n + 1)):
+        # numbered from 1 (a common slip): exactly 1..n cannot also be a 0-based list, so read it as 0..n-1
+        criteria = [{**c, "index": c["index"] - 1} for c in criteria]
+        idx = [i - 1 for i in idx]
     if idx != list(range(n)):
         problems.append(f"give exactly one entry per acceptance criterion, indexes 0..{n - 1}")
     for c in criteria:
@@ -312,6 +338,7 @@ def get_ready_batch(conn: sqlite3.Connection, cfg: dict[str, Any], jev: JevClien
     """Tasks that may be routed and dispatched now (D-128). Unclear pairs go to Jev (cached per plan)."""
     from . import batch
 
+    resume.release_unstarted(conn)
     pid, e = _approved_plan(conn)
     if e:
         return e

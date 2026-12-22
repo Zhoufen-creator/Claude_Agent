@@ -81,10 +81,17 @@ def build_server(root: Path, channel_on: bool = False) -> Any:
         return _run(lambda conn, cfg: service.decide_task(conn, root, cfg, task_id, action, reason, notes))
 
     @server.tool()
+    def get_task_context(task_id: str) -> str:
+        """The `## Context` section for your task: the doc sections the card names, inlined, and the files to read
+        first. Call it once at the start when your prompt has no `## Context` section."""
+        return _run(lambda conn, cfg: service.get_task_context(conn, root, cfg, task_id))
+
+    @server.tool()
     def submit_review(task_id: str, attempt: int, verdict: str, criteria: list[dict[str, Any]],
                       notes: str | None = None) -> str:
         """Reviewer verdict for one task attempt: verdict 'pass' | 'fail'; criteria has one entry per acceptance
-        criterion: {index, met, evidence} with evidence such as file:line, test name or command output."""
+        criterion: {index, met, evidence}, index counted from 0 in the card's order, with evidence such as file:line,
+        test name or command output. On an error, fix the call and submit again before you finish."""
         return _run(lambda conn, cfg: service.submit_review(conn, cfg, task_id, attempt, verdict, criteria, notes))
 
     return server

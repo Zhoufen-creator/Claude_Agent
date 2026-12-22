@@ -61,6 +61,16 @@ def handle(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: d
             return None
         if run["role"] == "review":
             reviewed = run["outcome"] == "reviewed"
+            fresh = db.one(conn, "SELECT fix_rounds FROM runs WHERE id=?", (run["id"],))
+            sent_back = fresh["fix_rounds"] if fresh else 0
+            if not reviewed and sent_back < cfg["checks"]["review_reminders"]:
+                # e.g. submit_review returned an error (criteria numbered from 1) and the reviewer stopped anyway
+                conn.execute("UPDATE runs SET fix_rounds=? WHERE id=?", (sent_back + 1, run["id"]))
+                return {"decision": "block", "reason": (
+                    f"[harness] No verdict is recorded for {run['task_id']} attempt {run['attempt']}: submit_review "
+                    "was not called or returned an error. Call submit_review(task_id, attempt, verdict, criteria=["
+                    "{index, met, evidence}]) with one entry per acceptance criterion, index counted from 0, "
+                    "then finish.")}
             _finish(conn, run["id"], "reviewed" if reviewed else "error")
             _set_task(conn, run, "awaiting_decision")
             if not reviewed:

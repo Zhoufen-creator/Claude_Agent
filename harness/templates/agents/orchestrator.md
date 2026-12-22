@@ -101,8 +101,12 @@ ATTEMPT: 2
   ## Open issues
 ```
 
-Write no `## Context` section and do not copy docs into the prompt: on allow, the guard adds `## Context` after
-the task card (the card's doc sections inlined, its files listed, a pointer to `.harness/repomap.md`; D-129).
+Write no `## Context` section and do not copy docs into the prompt: the worker gets it with `get_task_context`
+(the card's doc sections inlined, its files listed, a pointer to `.harness/repomap.md`; D-129), or the guard adds
+it when `[dispatch] inject_context = true`.
+
+If Claude Code refuses an `Agent` call (auto mode, a permission rule), no subagent starts. Call `route_task` for
+that task and role again: it releases the dispatch that never started, then dispatch with the new decision.
 
 Reviewer prompts use `ROLE: review` and ask for one verdict per acceptance criterion with evidence (file:line,
 test name, command output), recorded with `submit_review`.
