@@ -16,6 +16,59 @@
     toastTimer = setTimeout(function () { t.hidden = true; }, 6000);
   }
 
+  /* ---------- polling without jumps
+     Every poll used to replace #live, which reset scrolled board columns and lists. A response that matches what
+     is shown (apart from the "Updated hh:mm:ss" line) now only updates that line; a real change restores the
+     scroll positions after the swap. */
+  var UPDATED_RE = /<div class="updated">[^<]*<\/div>/;
+  var lastHtml = null, saved = null;
+  function scrollers(root) {
+    var out = [];
+    root.querySelectorAll("*").forEach(function (el) {
+      if (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth) out.push(el);
+    });
+    return out;
+  }
+  function scrollKey(el, root) {  // the same element across swaps: tag, class, column and position among equals
+    var cls = el.getAttribute("class") || "", col = el.closest("[data-col]"), n = 0, found = -1;
+    root.querySelectorAll(el.tagName).forEach(function (x) {
+      if ((x.getAttribute("class") || "") !== cls) return;
+      if (x === el) found = n;
+      n++;
+    });
+    return el.tagName + "|" + cls + "|" + (col ? col.getAttribute("data-col") : "") + "|" + found;
+  }
+  document.body.addEventListener("htmx:beforeSwap", function (e) {
+    var live = e.detail && e.detail.target;
+    if (!live || live.id !== "live" || !e.detail.xhr || e.detail.xhr.status !== 200) return;
+    var html = e.detail.serverResponse || "";
+    var bare = html.replace(UPDATED_RE, "");
+    if (lastHtml !== null && bare === lastHtml) {
+      e.detail.shouldSwap = false;
+      var m = html.match(UPDATED_RE), cur = live.querySelector(".updated");
+      if (m && cur) cur.outerHTML = m[0];
+      return;
+    }
+    lastHtml = bare;
+    saved = {x: window.scrollX, y: window.scrollY, els: {}};
+    scrollers(live).forEach(function (el) {
+      if (el.scrollTop || el.scrollLeft) saved.els[scrollKey(el, live)] = [el.scrollTop, el.scrollLeft];
+    });
+    saved.open = Array.prototype.map.call(live.querySelectorAll("details[open]"), function (d) { return scrollKey(d, live); });
+  });
+  document.body.addEventListener("htmx:afterSwap", function (e) {
+    var live = e.detail && e.detail.target;
+    if (!live || live.id !== "live" || !saved) return;
+    var s = saved;
+    saved = null;
+    live.querySelectorAll("details").forEach(function (d) { if (s.open.indexOf(scrollKey(d, live)) >= 0) d.open = true; });
+    scrollers(live).forEach(function (el) {
+      var v = s.els[scrollKey(el, live)];
+      if (v) { el.scrollTop = v[0]; el.scrollLeft = v[1]; }
+    });
+    if (window.scrollX !== s.x || window.scrollY !== s.y) window.scrollTo(s.x, s.y);
+  });
+
   /* ---------- all projects: card options menu (rename, edit, delete) */
   function openMenu() { return document.querySelector(".proj-menu-btn[aria-expanded='true']"); }
   function closeMenus() {
@@ -143,6 +196,28 @@
     }
   }
   var baseTitle = document.title;
+  /* The Inbox and Approval pages carry forms, so they are not polled: when what they show changes (a new or
+     answered question, a new plan revision), reload them, unless the owner is typing or ticking; then say so. */
+  var watch = H.page === "inbox" ? "inbox_ids" : (H.page === "approval" ? "proposal" : null);
+  var watched;  // undefined until the first badge answer
+  function busyForm() {
+    var main = document.querySelector("main");
+    if (!main) return false;
+    var a = document.activeElement;
+    if (a && main.contains(a) && /^(TEXTAREA|INPUT|SELECT)$/.test(a.tagName) && a.type !== "hidden") return true;
+    return Array.prototype.some.call(main.querySelectorAll("textarea"), function (t) { return t.value.trim(); }) ||
+      Array.prototype.some.call(main.querySelectorAll("input[type=checkbox]"), function (c) { return c.checked; });
+  }
+  function onWatched(d) {
+    if (!watch) return;
+    var v = JSON.stringify(d[watch] === undefined ? null : d[watch]);
+    if (watched === undefined) { watched = v; return; }
+    if (v === watched) return;
+    if (!busyForm()) { window.location.reload(); return; }
+    watched = v;
+    toast(watch === "inbox_ids" ? "The questions changed: reload the page to see them (your typed answer is kept until you do)."
+                                : "The plan changed: reload the page to review the new revision.", "err");
+  }
   function refreshBadges() {
     fetch(H.base + "/p/badges", {credentials: "same-origin"})
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -162,6 +237,7 @@
         setBadge("activity", fresh, true);
         var urgent = (d.approval || 0) + (d.inbox || 0);
         document.title = (urgent ? "(" + urgent + ") " : "") + baseTitle;
+        onWatched(d);
       })
       .catch(function () { /* the server may be restarting */ });
   }

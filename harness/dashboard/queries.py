@@ -132,13 +132,10 @@ def project_summary(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, 
     last = db.one(conn, "SELECT MAX(ts) AS ts FROM events")
     last_ts = last["ts"] if last else None
     age = db.age_s(last_ts)
-    # only problems still open: an error on a task that has since been done or abandoned is history, not news
-    closed = {t["task_id"] for t in status.tasks(conn, pid) if t["status"] in ("done", "abandoned")} if pid else set()
-    alerts = {"warn": 0, "error": 0}
-    for a in db.rows(conn, "SELECT level, task_id FROM alerts WHERE level IN ('warn','error')"):
-        if a["task_id"] not in closed:
-            alerts[a["level"]] += 1
-    total = sum(counts.values())
+    problems = open_alerts(conn, pid)
+    alerts = {"warn": [a for a in problems if a["level"] == "warn"], "error": [a for a in problems if a["level"] == "error"]}
+    # tasks the plan dropped (abandoned) are not part of the work left: 20 of 20 done, not 20 of 21
+    total = sum(n for st, n in counts.items() if st != "abandoned")
     done = counts.get("done", 0)
     if running:
         state = "running"
@@ -156,9 +153,29 @@ def project_summary(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, 
         groups[col] = groups.get(col, 0) + n
     segments = [{"key": k, "title": title, "n": groups.get(k, 0)} for k, title, _, _ in reversed(COLUMNS)]
     return {"plan": plan, "done": done, "total": total, "counts": counts, "running": running, "state": state,
-            "last_event": last_ts, "warn": alerts["warn"], "error": alerts["error"],
+            "last_event": last_ts, "warn": len(alerts["warn"]), "error": len(alerts["error"]),
+            "errors": alerts["error"], "abandoned": counts.get("abandoned", 0),
             "segments": segments, "attention": groups.get("attention", 0), "proposed": proposed,
             **owner_state(conn, cfg)}
+
+
+def open_alerts(conn: sqlite3.Connection, pid: str | None, limit: int | None = None) -> list[dict[str, Any]]:
+    """Warnings and errors that still need the owner, newest first. Alerts from before the current plan belong to
+    an older plan, and an alert on a task that is done, abandoned or not in the current plan is history: both
+    stay on the Activity page but are not counted as open problems."""
+    if not pid:
+        return []
+    first = db.one(conn, "SELECT MIN(created_at) AS ts FROM plans WHERE plan_id = ?", (pid,))
+    since = (first or {}).get("ts") or ""
+    open_ids = {t["task_id"] for t in status.tasks(conn, pid) if t["status"] not in planmod.TERMINAL_TASK}
+    out = []
+    for a in db.rows(conn, "SELECT id, ts, level, kind, task_id, message FROM alerts WHERE level IN ('warn','error')"
+                           " AND ts >= ? ORDER BY id DESC", (since,)):
+        if a["task_id"] is None or a["task_id"] in open_ids:
+            out.append(a)
+            if limit is not None and len(out) >= limit:
+                break
+    return out
 
 
 BANNER_TYPES = ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input")  # §10.5
@@ -256,14 +273,13 @@ def board(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, Any]:
     columns = [{"key": k, "title": title, "hint": hint, "cards": [c for c in cards if c["column"] == k]}
                for k, title, _, hint in COLUMNS]
     abandoned = [c for c in cards if c["column"] == "abandoned"]
-    total = len(cards)
+    total = len(cards) - len(abandoned)  # dropped tasks are not work left to do
     counts = {c["key"]: len(c["cards"]) for c in columns}
     counts["abandoned"] = len(abandoned)
     segments = [{"key": c["key"], "title": c["title"], "n": counts[c["key"]],
                  "pct": (100 * counts[c["key"]] / total) if total else 0} for c in reversed(columns)]
     usage = latest_usage(conn)
-    attention = db.rows(conn, "SELECT ts, level, task_id, message FROM alerts WHERE level IN ('warn','error')"
-                              " ORDER BY id DESC LIMIT 5")
+    attention = open_alerts(conn, pid, cfg["dashboard"]["board_alert_rows"])
     return {"plan": plan, "columns": columns, "abandoned": abandoned, "total": total, "counts": counts,
             "segments": segments, "usage": usage, "budget": status.budget(conn, cfg, pid), "alerts": attention,
             "pct_done": (100 * counts["done"] / total) if total else 0, **owner_state(conn, cfg)}
@@ -372,14 +388,18 @@ def nav_badges(conn: sqlite3.Connection) -> dict[str, Any]:
     pid = planmod.current_plan_id(conn)
     attention = 0
     proposed = 0
+    proposal = None
     if pid:
         attention = sum(1 for t in status.tasks(conn, pid) if t["effective_status"] in ("checks_failed", "needs_refinement"))
         rev = planmod.latest_revision(conn, pid)
         proposed = 1 if rev is not None and rev["status"] == planmod.PROPOSED else 0
+        proposal = f"{pid}:{rev['revision']}" if proposed and rev is not None else None
     try:
-        inbox = owner.open_count(conn)
+        inbox_ids = owner.open_ids(conn)
     except sqlite3.OperationalError:  # database from before schema 3
-        inbox = 0
+        inbox_ids = []
     ids = [r["id"] for r in db.rows(conn, "SELECT id FROM alerts WHERE level IN ('warn','error') ORDER BY id DESC"
                                          " LIMIT 99")]
-    return {"overview": attention, "approval": proposed, "inbox": inbox, "alert_ids": ids}
+    # `inbox_ids` and `proposal` let the Inbox and Approval pages (not polled) reload when what they show changes
+    return {"overview": attention, "approval": proposed, "inbox": len(inbox_ids), "alert_ids": ids,
+            "inbox_ids": inbox_ids, "proposal": proposal}

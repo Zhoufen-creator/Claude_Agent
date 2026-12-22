@@ -191,3 +191,9 @@ def inbox(conn: sqlite3.Connection, history: int) -> dict[str, Any]:
 def open_count(conn: sqlite3.Connection) -> int:
     r = db.one(conn, "SELECT COUNT(*) AS n FROM owner_messages WHERE direction=? AND status='open'", (TO_OWNER,))
     return int(r["n"]) if r else 0
+
+
+def open_ids(conn: sqlite3.Connection) -> list[int]:
+    """Ids of the open questions to the owner, newest first (the inbox page reloads when they change)."""
+    return [int(r["id"]) for r in db.rows(conn, "SELECT id FROM owner_messages WHERE direction=? AND status='open'"
+                                                " ORDER BY id DESC", (TO_OWNER,))]

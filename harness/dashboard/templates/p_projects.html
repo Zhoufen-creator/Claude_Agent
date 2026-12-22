@@ -30,12 +30,12 @@
   <div class="goal">{{ s.plan.goal if s.plan else 'No plan yet' }}</div>
   {% if s.total %}{{ segbar(s.segments, true) }}{% else %}<div class="segbar thin"><span class="seg-waiting" style="flex:1"></span></div>{% endif %}
   <div class="facts">
-    {% if s.total %}<span><b>{{ s.done }}/{{ s.total }}</b> done</span>{% elif s.plan and s.proposed %}<span><b>{{ s.proposed }}</b> tasks proposed</span>{% endif %}
+    {% if s.total %}<span><b>{{ s.done }}/{{ s.total }}</b> done{% if s.abandoned %} · {{ s.abandoned }} dropped{% endif %}</span>{% elif s.plan and s.proposed %}<span><b>{{ s.proposed }}</b> tasks proposed</span>{% endif %}
     {% if s.state == 'awaiting approval' %}<span class="warn">open to review and approve</span>{% endif %}
     {% if s.open_questions %}<span class="warn"><b>{{ s.open_questions }}</b> open question{{ 's' if s.open_questions > 1 }}</span>{% endif %}
     {% if s.running %}<span><b>{{ s.running }}</b> working</span>{% endif %}
     {% if s.attention %}<span class="bad"><b class="bad">{{ s.attention }}</b> need attention</span>{% endif %}
-    {% if s.error %}<span class="bad">{{ s.error }} error{{ 's' if s.error > 1 }}</span>{% endif %}
+    {% if s.error %}<span class="bad" title="{% for a in s.errors %}{{ a.task_id ~ ': ' if a.task_id }}{{ a.message }}{{ '&#10;' | safe if not loop.last }}{% endfor %}">{{ s.error }} error{{ 's' if s.error > 1 }} (see Activity)</span>{% endif %}
     <span>last activity {{ s.last_event | when }}</span>
   </div>
   {% else %}

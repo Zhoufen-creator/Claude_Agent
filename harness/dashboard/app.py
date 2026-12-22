@@ -390,7 +390,8 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         _, root = project(pid)
         cfg = project_cfg(root)
         data = with_conn(root, cfg, queries.nav_badges)
-        return JSONResponse(data or {"overview": 0, "approval": 0, "inbox": 0, "alert_ids": []})
+        return JSONResponse(data or {"overview": 0, "approval": 0, "inbox": 0, "alert_ids": [], "inbox_ids": [],
+                                     "proposal": None})
 
     @app.post("/projects/{pid}/board/move")
     async def board_move(request: Request, pid: int) -> JSONResponse:
