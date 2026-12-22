@@ -35,12 +35,15 @@ def build_server(root: Path, channel_on: bool = False) -> Any:
             conn.close()
 
     @server.tool()
-    def submit_plan(plan: dict[str, Any], new_plan: bool = False) -> str:
-        """Submit a plan (object matching schemas/plan.schema.json). Returns plan_id/revision with status
-        'proposed', or error invalid_plan with one detail (path, problem, fix) per problem. A submission while the
-        current plan still has open tasks becomes a new revision of it; new_plan=true starts a separate plan and is
-        refused (error plan_open) while the current plan still has open tasks."""
-        return _run(lambda conn, cfg: service.submit_plan(conn, root, cfg, plan, new_plan=new_plan))
+    def submit_plan(plan: dict[str, Any] | None = None, new_plan: bool = False,
+                    changes: dict[str, Any] | None = None) -> str:
+        """Submit a plan (object matching schemas/plan.schema.json) or, to revise the open plan, only `changes`:
+        {upsert: [full cards of new or changed tasks], remove: [task ids], goal?, source_docs?, milestone?,
+        owner_notes?}, applied to its latest revision. Send one of plan or changes. Returns plan_id/revision with
+        status 'proposed', or an error (invalid_plan, invalid_changes) with one detail (path, problem, fix) per
+        problem. A full plan while the current plan still has open tasks becomes a new revision of it; new_plan=true
+        starts a separate plan and is refused (error plan_open) while the current plan still has open tasks."""
+        return _run(lambda conn, cfg: service.submit_plan(conn, root, cfg, plan, new_plan=new_plan, changes=changes))
 
     @server.tool()
     def get_status(verbose: bool = False, ack: list[int] | None = None) -> str:

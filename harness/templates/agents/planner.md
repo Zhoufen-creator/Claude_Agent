@@ -23,7 +23,10 @@ then `GOAL`, `MODE` (initial | replan) and, for replans, `EVIDENCE`.
    every file the task writes: the harness runs tasks in parallel unless their `files` overlap or one depends on
    the other (D-128), so a missing file can make two tasks run together that should not.
 5. Submit with `submit_plan`; fix every validation error it reports until it is accepted (status `proposed`).
-   For a replan, submit the full updated plan: tasks already `done` must stay unchanged.
+   For a replan of the open plan (`MODE: replan`), send only what changes: `submit_plan(changes={upsert: [the
+   full card of each new or changed task], remove: [ids of dropped tasks]})`, plus `goal`/`owner_notes` if they
+   change. Leave unchanged tasks out; the harness copies them from the latest revision, and the owner reviews only
+   what you sent. Tasks already `done` cannot change or be removed. Send a full `plan` only for a new plan.
 6. Put the risks and what the owner should check before approving into the plan's `owner_notes` (at most 2000
    characters); the dashboard review page shows them next to the tasks.
 7. Reply with at most 300 words: plan id and revision, task count, the order of work, risks, and anything the

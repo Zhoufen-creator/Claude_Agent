@@ -34,8 +34,8 @@ or .claude/**.
 3. Loop until no task is `ready`, `routed`, `running` or `reviewing`:
    1. `get_status`.
    2. Call `get_ready_batch`. For each task in `batch`: `route_task(task_id, "work")` (D-128). On `needs_refinement`, use the
-      `task-card` skill, fix the card yourself following the returned `hint`, and resubmit the plan with
-      `submit_plan` (new revision → owner approval). If the fix needs a product or architecture decision, ask
+      `task-card` skill, fix the card yourself following the returned `hint`, and send only that card with
+      `submit_plan(changes={upsert: [the fixed card]})` (new revision → owner approval). If the fix needs a product or architecture decision, ask
       the owner instead.
    3. Dispatch with the `Agent` tool using exactly the returned `dispatch.subagent_type`, `model` and `effort`,
       and a prompt in the format below. If `dispatch.prompt_notes` is set, copy it verbatim under

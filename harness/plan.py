@@ -206,6 +206,86 @@ def new_plan_id(conn: sqlite3.Connection) -> str:
     return f"P-{day}-{(n['n'] if n else 0) + 1:02d}"
 
 
+CHANGE_KEYS = ("goal", "source_docs", "milestone", "owner_notes", "upsert", "remove")
+
+
+def apply_changes(base: dict[str, Any], changes: Any) -> tuple[dict[str, Any] | None, list[dict[str, str]]]:
+    """The plan that results from applying a delta to `base` (the latest revision), or the problems found.
+
+    `changes`: `upsert` (full task cards: an existing id is replaced in place, a new id is appended), `remove`
+    (task ids), and optionally `goal`, `source_docs`, `milestone`, `owner_notes`. `owner_notes` belong to one
+    revision, so they are not carried over from the base. The result is then validated like a full plan."""
+    if not isinstance(changes, dict):
+        return None, [_problem("changes", "changes must be an object", "send {upsert: [cards], remove: [ids]}")]
+    problems = [_problem(f"changes.{k}", f"unknown key {k!r}", "use only: " + ", ".join(CHANGE_KEYS))
+                for k in changes if k not in CHANGE_KEYS]
+    upsert, remove = changes.get("upsert") or [], changes.get("remove") or []
+    if not isinstance(upsert, list) or not all(isinstance(t, dict) and isinstance(t.get("id"), str) for t in upsert):
+        problems.append(_problem("changes.upsert", "upsert must be a list of full task cards with an id",
+                                 "send each new or changed task as its whole card"))
+        upsert = []
+    if not isinstance(remove, list) or not all(isinstance(x, str) for x in remove):
+        problems.append(_problem("changes.remove", "remove must be a list of task ids", "send ids such as T-004"))
+        remove = []
+    if not upsert and not remove and not any(k in changes for k in ("goal", "source_docs", "milestone")):
+        problems.append(_problem("changes", "no change given", "add upsert, remove or a top-level field"))
+    tasks = [dict(t) for t in base.get("tasks", [])]
+    ids = [t.get("id") for t in tasks]
+    up_ids = [t["id"] for t in upsert]
+    for tid in sorted({x for x in up_ids if up_ids.count(x) > 1}):
+        problems.append(_problem("changes.upsert", f"{tid} appears more than once", f"send {tid} once"))
+    for tid in remove:
+        if tid not in ids:
+            problems.append(_problem("changes.remove", f"{tid} is not in the current revision", f"drop {tid} from remove"))
+        if tid in up_ids:
+            problems.append(_problem("changes.remove", f"{tid} is both removed and upserted", f"keep {tid} in one list"))
+    if problems:
+        return None, problems
+    by_id = {t["id"]: t for t in upsert}
+    out = [by_id.pop(t["id"], t) for t in tasks if t.get("id") not in remove]
+    out += [t for t in upsert if t["id"] in by_id]  # new ids, in the order sent
+    plan = {k: v for k, v in base.items() if k not in ("tasks", "owner_notes")}
+    for k in ("goal", "source_docs", "milestone", "owner_notes"):
+        if k in changes:
+            plan[k] = changes[k]
+    plan["tasks"] = out
+    return plan, []
+
+
+def task_changes(old: dict[str, Any] | None, new: dict[str, Any]) -> dict[str, list[str]]:
+    """Task ids of `new` grouped against `old`: added, changed, unchanged, and removed (ids only in `old`).
+    With no `old` (nothing approved yet) every task is added."""
+    o = {t["id"]: t for t in (old or {}).get("tasks", [])}
+    out: dict[str, list[str]] = {"added": [], "changed": [], "unchanged": [], "removed": []}
+    for t in new.get("tasks", []):
+        if t["id"] not in o:
+            out["added"].append(t["id"])
+        elif _card_key(o[t["id"]]) != _card_key(t):
+            out["changed"].append(t["id"])
+        else:
+            out["unchanged"].append(t["id"])
+    new_ids = {t["id"] for t in new.get("tasks", [])}
+    out["removed"] = [tid for tid in o if tid not in new_ids]
+    return out
+
+
+def submit_changes(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], changes: Any) -> dict[str, Any]:
+    """A new revision made of only what changes against the latest revision of the open plan."""
+    current = current_plan_id(conn)
+    base = latest_revision(conn, current) if current and plan_open(conn, current) else None
+    if base is None:
+        return {"error": {"code": "no_open_plan", "message": "there is no open plan to change",
+                          "details": [_problem("changes", "no open plan", "submit a full plan instead")]}}
+    plan_obj, problems = apply_changes(json.loads(base["plan_json"]), changes)
+    if problems or plan_obj is None:
+        return {"error": {"code": "invalid_changes", "message": f"{len(problems)} problem(s); fix each and resubmit",
+                          "details": problems}}
+    out = submit(conn, root, cfg, plan_obj)
+    if "error" not in out:
+        out["based_on_revision"] = base["revision"]
+    return out
+
+
 def submit(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_obj: Any, new_plan: bool = False) -> dict[str, Any]:
     current = current_plan_id(conn)
     if new_plan and current and plan_open(conn, current):
