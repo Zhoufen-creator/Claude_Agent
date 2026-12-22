@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   var H = window.HARNESS || {};
-  var SEEN_KEY = "harness.seenAlert:" + H.base;
+  var SEEN_KEY = "harness.seenAlert:" + H.base, TERM_KEY = "harness.seenTerminal:" + H.base;
 
   /* ---------- toast */
   var toastTimer = null;
@@ -235,6 +235,10 @@
         setBadge("approval", d.approval || 0);
         setBadge("inbox", d.inbox || 0);
         setBadge("activity", fresh, true);
+        // the orchestrator's turn ended or a prompt is open: a dot until the owner has looked at the terminal
+        var waiting = d.terminal_id || 0;
+        if (H.page === "terminal") localStorage.setItem(TERM_KEY, String(waiting));
+        setBadge("terminal", waiting > parseInt(localStorage.getItem(TERM_KEY) || "0", 10) ? 1 : 0, true);
         var urgent = (d.approval || 0) + (d.inbox || 0);
         document.title = (urgent ? "(" + urgent + ") " : "") + baseTitle;
         onWatched(d);

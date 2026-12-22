@@ -375,7 +375,7 @@ def cmd_dashboard(args: argparse.Namespace) -> int:
     if args.down:
         from .launcher import stop_dashboard
 
-        return stop_dashboard(cfg)
+        return stop_dashboard(cfg, force=args.force)
     if args.set_pin:
         return set_pin(cfg)
     if args.port:
@@ -493,6 +493,7 @@ def build_parser() -> argparse.ArgumentParser:
     db_.add_argument("--no-browser", action="store_true", help="start it but do not open a browser")
     db_.add_argument("--foreground", action="store_true", help="serve in this terminal instead (Ctrl+C stops)")
     db_.add_argument("--down", action="store_true", help="stop the background dashboard")
+    db_.add_argument("--force", action="store_true", help="with --down: stop it even while its terminals are open")
     db_.add_argument("--set-pin", action="store_true", help="set or change the owner PIN for dashboard approval")
     db_.set_defaults(fn=cmd_dashboard)
 

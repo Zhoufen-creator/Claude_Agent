@@ -134,6 +134,9 @@ def validate(cfg: Config) -> list[str]:
         ("dispatch.context_max_entries", cfg.get("dispatch", {}).get("context_max_entries"), 1),
         ("dispatch.context_max_chars", cfg.get("dispatch", {}).get("context_max_chars"), 1),
         ("dispatch.repomap_max_lines", cfg.get("dispatch", {}).get("repomap_max_lines"), 1),
+        ("terminal.scrollback_chars", cfg.get("terminal", {}).get("scrollback_chars"), 1),
+        ("terminal.max_cols", cfg.get("terminal", {}).get("max_cols"), 1),
+        ("terminal.max_rows", cfg.get("terminal", {}).get("max_rows"), 1),
     ):
         if not _is_int(value) or value < minimum:
             p.append(f"{key} must be an integer >= {minimum}")
@@ -147,8 +150,16 @@ def validate(cfg: Config) -> list[str]:
         p.append("jev.pair_related_min must be a number from 0 to 1")
     if not isinstance(cfg.get("dispatch", {}).get("inject_context", True), bool):
         p.append("dispatch.inject_context must be true or false")
-    if not isinstance(cfg.get("channel", {}).get("enabled"), bool):
-        p.append("channel.enabled must be true or false")
+    for key, on in (("channel.enabled", cfg.get("channel", {}).get("enabled")),
+                    ("terminal.enabled", cfg.get("terminal", {}).get("enabled"))):
+        if not isinstance(on, bool):
+            p.append(f"{key} must be true or false")
+    tm = cfg.get("terminal", {})
+    shell = tm.get("shell")
+    if not isinstance(shell, list) or not shell or not all(isinstance(x, str) and x.strip() for x in shell):
+        p.append("terminal.shell must be a list: the program, then its arguments")
+    if not isinstance(tm.get("start_command"), str) or not tm.get("start_command", "").strip():
+        p.append("terminal.start_command must be a non-empty string")
     if cfg.get("dashboard", {}).get("browser") not in BROWSERS:
         p.append(f"dashboard.browser must be one of {', '.join(BROWSERS)}")
     p += _validate_summary(cfg.get("summary", {}))

@@ -150,10 +150,26 @@ def claude_command(exe: str, cfg: dict[str, Any], base_env: Mapping[str, str] | 
     return args + ["--dangerously-load-development-channels", "server:harness"], env
 
 
-def stop_dashboard(cfg: dict[str, Any], out: Callable[[str], None] = print) -> int:
-    """`harness dashboard --down`: stop the background dashboard through its PID file (replaces `harness down`)."""
+def open_terminals(cfg: dict[str, Any]) -> int:
+    """How many shells the running dashboard holds (0 when it does not answer)."""
+    try:
+        with urllib.request.urlopen(url(cfg).rstrip("/") + "/terminals",  # noqa: S310 (loopback)
+                                    timeout=cfg["dashboard"]["start_poll_s"] * 4) as r:
+            return int(json.loads(r.read().decode("utf-8"))["open"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
+def stop_dashboard(cfg: dict[str, Any], out: Callable[[str], None] = print, force: bool = False) -> int:
+    """`harness dashboard --down`: stop the background dashboard through its PID file (replaces `harness down`).
+    Its terminals end with it, so with open ones it asks for `--force`."""
     import signal
 
+    n = 0 if force else open_terminals(cfg)
+    if n:
+        out(f"{n} dashboard terminal{'s are' if n > 1 else ' is'} still open; stopping the dashboard ends the Claude Code "
+            "session in it. Exit it on the Terminal page first, or run `harness dashboard --down --force`.")
+        return 1
     pid_file = registry.app_dir() / PID_NAME
     if not pid_file.exists():
         out("no dashboard pid file; " + ("but one answers on the port: stop it where it runs"

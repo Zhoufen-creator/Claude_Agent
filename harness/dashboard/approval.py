@@ -70,6 +70,13 @@ class Sessions:
             self._items[token] = (item[0], now)
             return True
 
+    def valid(self, token: str | None, now: float | None = None) -> bool:
+        """True if the session is valid, without counting as a use (the terminal checks this for output)."""
+        now = time.time() if now is None else now
+        with self._lock:
+            item = self._items.get(token or "")
+            return item is not None and self._alive(item, now)
+
     def end(self, token: str | None) -> None:
         if token:
             with self._lock:

@@ -31,14 +31,14 @@
 </div>
 {%- endmacro %}
 
-{% macro terminal_banner(b) -%}
-{% if b %}<div class="callout refused banner" role="alert"><strong>Claude Code is waiting for you in the terminal</strong>{% if b.message %}: {{ b.message }}{% endif %} <span class="muted small">({{ b.ts | when }})</span></div>{% endif %}
+{% macro terminal_banner(b, base) -%}
+{% if b %}<div class="callout refused banner" role="alert"><strong>Claude Code is waiting for you in the terminal</strong>{% if b.message %}: {{ b.message }}{% endif %} <span class="muted small">({{ b.ts | when }})</span> <a href="{{ base }}/terminal"><strong>Open the terminal</strong></a></div>{% endif %}
 {%- endmacro %}
 
 {% macro delivery_state(m, cfg) -%}
 {% set label = {'pending': 'waiting to be sent', 'sent': 'sent to Claude Code', 'seen': 'picked up by the orchestrator'}[m.status] %}
 <span class="chip {{ 'c-done' if m.status == 'seen' else ('c-attention' if m.late else 'c-awaiting') }}">{{ label }}</span>
-{% if m.late %}<div class="small bad">Not picked up after {{ cfg.channel.ack_timeout_s }} s. Write "continue" in the Claude Code terminal, or start it with <code>harness up</code>.</div>{% endif %}
+{% if m.late %}<div class="small bad">Not picked up after {{ cfg.channel.ack_timeout_s }} s. Write "continue" to Claude Code on the Terminal page, or start it there (<code>harness up</code>).</div>{% endif %}
 {%- endmacro %}
 
 {% macro deliveries(items, cfg) -%}

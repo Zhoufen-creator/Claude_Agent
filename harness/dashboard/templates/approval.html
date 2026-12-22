@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import terminal_banner, deliveries, summary_block, card_detail %}
 {% block main %}
-{{ terminal_banner(owner.banner) }}
+{{ terminal_banner(owner.banner, base) }}
 {% if message %}<div class="callout {{ 'ok' if ok else 'refused' }}" role="status">{{ message }}</div>{% endif %}
 {% if not d %}
 <div class="panel"><h1>Nothing to approve</h1>

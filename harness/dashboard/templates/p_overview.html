@@ -2,13 +2,13 @@
 {% if d is none %}
 <p class="muted">No harness database yet. Start Claude Code in this project (<code>harness up</code>) and it will appear here.</p>
 {% else %}{% set p = d.plan %}
-{{ terminal_banner(d.banner) }}
+{{ terminal_banner(d.banner, base) }}
 {% if d.open_questions %}<div class="callout">The orchestrator asked you {{ d.open_questions }} question{{ 's' if d.open_questions > 1 }}. <a href="{{ base }}/inbox"><strong>Answer in the inbox</strong></a></div>{% endif %}
 {% if not p %}
 <div class="panel">
   <h1>No plan yet</h1>
   <ol class="steps-guide">
-    <li>In this project folder run <code>harness up</code>; it opens Claude Code as the orchestrator.</li>
+    <li>Open the <a href="{{ base }}/terminal"><strong>Terminal</strong></a> and press <strong>Start harness</strong> (or run <code>harness up</code> in this project folder); it opens Claude Code as the orchestrator.</li>
     <li>Ask it to plan from the docs. Opus reads them and proposes the task list, which shows up here.</li>
     <li>Approve the plan on the Approval page (owner PIN) or with <code>harness plan approve &lt;id&gt;</code>; the tasks then move across the board as they are worked on.</li>
   </ol>

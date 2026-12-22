@@ -11,24 +11,25 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
 from .. import config, db, owner, pin, registry
-from . import approval, moves, queries, summary
+from . import approval, moves, queries, summary, terminal
 
 HERE = Path(__file__).resolve().parent
 APP_ID = "cc-harness"
 PID_NAME = "dashboard.pid"
-PAGES = {"overview": "Board", "approval": "Approval", "inbox": "Inbox", "tasks": "Task list", "activity": "Activity",
+PAGES = {"overview": "Board", "terminal": "Terminal", "approval": "Approval", "inbox": "Inbox", "tasks": "Task list", "activity": "Activity",
          "analytics": "Models"}
 
 
@@ -81,8 +82,9 @@ def _pct(v: Any) -> str:
     return "-" if v is None else f"{v:.0f}%"
 
 
-def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
+def create_app(cfg: dict[str, Any] | None = None, terminals: terminal.Terminals | None = None) -> FastAPI:
     """`cfg` holds the server settings (poll interval, registry busy timeout); each project page uses its own."""
+    shells = terminals if terminals is not None else terminal.Terminals()
     app = FastAPI(title="Claude Code Harness", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=str(HERE / "templates"))
@@ -134,6 +136,11 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
     @app.get("/healthz")
     def healthz() -> JSONResponse:
         return JSONResponse({"app": APP_ID})
+
+    @app.get("/terminals")
+    def terminals_open() -> JSONResponse:
+        """How many shells this server runs: `harness dashboard --down` would end them."""
+        return JSONResponse({"open": shells.count()})
 
     # ------------------------------------------------------------ all projects
 
@@ -208,9 +215,9 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         return Response(f"refused: {problem}", status_code=403, media_type="text/plain") if problem else None
 
     def login_view(request: Request, next_path: str, message: str | None = None, status_code: int = 200,
-                   proj: dict[str, Any] | None = None) -> HTMLResponse:
+                   proj: dict[str, Any] | None = None, page: str = "approval") -> HTMLResponse:
         return templates.TemplateResponse(request, "login.html", {
-            "page": "approval" if proj else "", "title": "Log in", "project": proj,
+            "page": page if proj else "", "title": "Log in", "project": proj,
             "base": f"/projects/{proj['id']}" if proj else "", "next": next_path, "message": message,
             "has_pin": pin.exists(), "locked_until": pin.locked_until()}, status_code=status_code)
 
@@ -311,6 +318,46 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         ok, msg = approval.decide(root, cfg, plan_id=issued[0], revision=issued[1], form=form)
         return approval_view(request, pid, msg, ok, 200 if ok else 403)
 
+    @app.get("/projects/{pid}/terminal", response_class=HTMLResponse)
+    def terminal_page(request: Request, pid: int) -> HTMLResponse:
+        p, root = project(pid)
+        cfg = project_cfg(root)
+        base = f"/projects/{pid}"
+        off = None if cfg["terminal"]["enabled"] else "The terminal is off for this project (terminal.enabled = false)."
+        off = off or terminal.unavailable()
+        if not off and session_of(request) is None:
+            return login_view(request, f"{base}/terminal", "Log in with the owner PIN to use the terminal.", 200, p,
+                              "terminal")
+        return templates.TemplateResponse(request, "terminal.html", {
+            "page": "terminal", "title": "Terminal", "project": p, "base": base, "off": off,
+            "start_command": cfg["terminal"]["start_command"], "close_login": terminal.CLOSE_LOGIN,
+            "build": sys.getwindowsversion().build if sys.platform == "win32" else 0})
+
+    @app.websocket("/projects/{pid}/terminal/ws")
+    async def terminal_ws(ws: WebSocket, pid: int) -> None:
+        """The shell's input and output (see `terminal`). Refused before the handshake unless it comes from the
+        dashboard's own page; without a valid owner session it is closed before anything is sent."""
+        p = registry.get(pid, server_cfg)
+        if p is None or approval.request_problem(ws.headers.get("host"), ws.headers.get("origin"),
+                                                 server_cfg["dashboard"]["port"]):
+            await ws.close()
+            return
+        token = ws.cookies.get(approval.COOKIE)
+        await ws.accept()
+        if not sessions.touch(token):
+            await ws.close(terminal.CLOSE_LOGIN)
+            return
+        root = Path(p["root"])
+        try:
+            cfg = config.load(root)
+        except config.ConfigError:
+            cfg = None
+        if cfg is None or not cfg["terminal"]["enabled"]:
+            await ws.close()
+            return
+        await terminal.serve(ws, shells, pid, root, cfg,
+                             lambda used: sessions.touch(token) if used else sessions.valid(token))
+
     @app.get("/projects/{pid}/inbox", response_class=HTMLResponse)
     def inbox_page(request: Request, pid: int) -> HTMLResponse:
         return inbox_view(request, pid)
@@ -353,6 +400,9 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
                                  "message": "Log in with the owner PIN to remove projects."}, status_code=401)
         if not (request.headers.get("content-type") or "").startswith("application/json"):
             return JSONResponse({"ok": False, "message": "expected a JSON request"}, status_code=415)
+        if shells.get(pid) is not None:
+            return JSONResponse({"ok": False, "message": "Its terminal is still open: close it on the project's "
+                                                         "Terminal page first"}, status_code=409)
         if p is None or not registry.remove(pid, server_cfg):
             return JSONResponse({"ok": False, "message": f"unknown project {pid}"}, status_code=404)
         return JSONResponse({"ok": True, "message": f"Removed {p['name']} from the list"})
@@ -391,7 +441,7 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         cfg = project_cfg(root)
         data = with_conn(root, cfg, queries.nav_badges)
         return JSONResponse(data or {"overview": 0, "approval": 0, "inbox": 0, "alert_ids": [], "inbox_ids": [],
-                                     "proposal": None})
+                                     "proposal": None, "terminal_id": 0})
 
     @app.post("/projects/{pid}/board/move")
     async def board_move(request: Request, pid: int) -> JSONResponse:
@@ -478,9 +528,11 @@ def serve(cfg: dict[str, Any], port: int | None = None) -> None:
 
     prefetcher = Prefetcher(cfg)  # summarises newly proposed revisions in the background (D-130)
     prefetcher.start()
+    shells = terminal.Terminals()
     try:
-        uvicorn.run(create_app(cfg), host=host, port=port, log_level="warning")
+        uvicorn.run(create_app(cfg, shells), host=host, port=port, log_level="warning")
     finally:
+        shells.kill_all()
         prefetcher.stop()
         if pid_file.exists() and pid_file.read_text(encoding="utf-8").strip() == str(os.getpid()):
             pid_file.unlink()

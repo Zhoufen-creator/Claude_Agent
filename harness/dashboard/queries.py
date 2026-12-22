@@ -200,6 +200,24 @@ def terminal_banner(conn: sqlite3.Connection) -> dict[str, Any] | None:
     return {"ts": ev["ts"], "type": p.get("notification_type"), "message": p.get("message") or ""}
 
 
+def terminal_waiting(conn: sqlite3.Connection) -> int:
+    """Id of the event since which the orchestrator waits for the owner in the terminal, or 0: a prompt on screen, or
+    a turn that ended with no subagent running. A question in the terminal shows on the dashboard this way."""
+    s = db.one(conn, "SELECT session_id FROM sessions WHERE agent_type='orchestrator' ORDER BY started_at DESC LIMIT 1")
+    ev = s and db.one(conn, "SELECT id, hook_event FROM events WHERE session_id=? ORDER BY id DESC LIMIT 1",
+                      (s["session_id"],))
+    if not s or not ev:
+        return 0
+    if terminal_banner(conn):
+        return int(ev["id"])
+    if ev["hook_event"] not in ("Stop", "Notification"):
+        return 0
+    if db.one(conn, "SELECT id FROM runs WHERE ended_at IS NULL AND outcome IN ('dispatched','running') LIMIT 1"):
+        return 0
+    stop = db.one(conn, "SELECT MAX(id) AS id FROM events WHERE session_id=? AND hook_event='Stop'", (s["session_id"],))
+    return int(stop["id"] or 0) if stop else 0
+
+
 def owner_state(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, Any]:
     """Open-question count, terminal banner and recent deliveries (D-126). A project database from before
     schema 3 has no owner_messages table yet: report nothing rather than fail the page."""
@@ -402,4 +420,4 @@ def nav_badges(conn: sqlite3.Connection) -> dict[str, Any]:
                                          " LIMIT 99")]
     # `inbox_ids` and `proposal` let the Inbox and Approval pages (not polled) reload when what they show changes
     return {"overview": attention, "approval": proposed, "inbox": len(inbox_ids), "alert_ids": ids,
-            "inbox_ids": inbox_ids, "proposal": proposal}
+            "inbox_ids": inbox_ids, "proposal": proposal, "terminal_id": terminal_waiting(conn)}

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block head %}{% if not off %}<link rel="stylesheet" href="/static/xterm.css?v={{ asset_v }}">{% endif %}{% endblock %}
+{% block main %}
+{% if off %}
+<div class="panel"><h1>Terminal</h1><p class="muted">{{ off }}</p></div>
+{% else %}
+<div class="term-page" id="term-page" data-ws="{{ base }}/terminal/ws" data-login="/login?next={{ base }}/terminal"
+     data-close-login="{{ close_login }}" data-build="{{ build }}">
+  <div class="term-bar">
+    <span id="term-state" class="chip" role="status">Connecting…</span>
+    <span class="muted small mono term-root" title="{{ project.root }}">{{ project.root }}</span>
+    <button type="button" class="btn" id="term-kill" hidden>Close terminal</button>
+  </div>
+  <div class="term-box">
+    <div id="term"></div>
+    <div class="term-start" id="term-start" hidden>
+      <p id="term-note"></p>
+      <div class="actions">
+        <button type="button" class="btn primary" id="term-run">Start harness</button>
+        <button type="button" class="btn" id="term-shell">PowerShell only</button>
+      </div>
+      <p class="muted small"><strong>Start harness</strong> opens PowerShell in the project folder and runs <code>{{ start_command }}</code>. It keeps running when you leave this page.</p>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}{% if not off %}
+<script src="/static/xterm.min.js?v={{ asset_v }}"></script>
+<script src="/static/xterm-fit.min.js?v={{ asset_v }}"></script>
+<script src="/static/terminal.js?v={{ asset_v }}"></script>
+{% endif %}{% endblock %}

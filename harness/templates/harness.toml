@@ -157,6 +157,14 @@ owner_rows = 20                      # inbox and review pages list this many rec
 board_alert_rows = 5                 # the board lists this many open problems (warnings and errors of the current plan)
 project_name_max_chars = 80          # longest project name the all-projects Rename accepts
 
+[terminal]                            # PowerShell inside the dashboard, one per project (owner PIN login)
+enabled = true
+shell = ["powershell.exe", "-NoLogo"]
+start_command = "harness up"          # what "Start harness" types into the shell
+scrollback_chars = 400000             # output kept in server memory and shown again when the page is reopened
+max_cols = 500
+max_rows = 200
+
 [recording]
 max_payload_chars = 4000
 db_retries = 3

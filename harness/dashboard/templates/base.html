@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <script src="/static/htmx.min.js?v={{ asset_v }}"></script>
 <link rel="stylesheet" href="/static/style.css?v={{ asset_v }}">
+{% block head %}{% endblock %}
 </head>
 <body>
 <header>
@@ -32,5 +33,6 @@
 <script>window.HARNESS = {base: {{ (base or "") | tojson }}, page: {{ (page or "") | tojson }}, pollMs: {{ (poll_ms or 5000) | tojson }},
   moves: {{ board_moves | tojson }}};</script>
 <script src="/static/dashboard.js?v={{ asset_v }}"></script>
+{% block scripts %}{% endblock %}
 </body>
 </html>
