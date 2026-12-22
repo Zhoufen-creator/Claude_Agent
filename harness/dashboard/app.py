@@ -358,6 +358,28 @@ def create_app(cfg: dict[str, Any] | None = None, terminals: terminal.Terminals 
         await terminal.serve(ws, shells, pid, root, cfg,
                              lambda used: sessions.touch(token) if used else sessions.valid(token))
 
+    @app.post("/projects/{pid}/usage/allow")
+    def usage_allow(request: Request, pid: int) -> JSONResponse:
+        """Go on past the usage limits reached now until they reset (owner session, same origin)."""
+        _, root = project(pid)
+        refused = refuse_request(request)
+        if refused:
+            return JSONResponse({"ok": False, "message": bytes(refused.body).decode()}, status_code=403)
+        if session_of(request) is None:
+            return JSONResponse({"ok": False, "login": f"/login?next=/projects/{pid}",
+                                 "message": "Log in with the owner PIN to go past a usage limit."}, status_code=401)
+        if not (request.headers.get("content-type") or "").startswith("application/json"):
+            return JSONResponse({"ok": False, "message": "expected a JSON request"}, status_code=415)
+        cfg = project_cfg(root)
+        if not db.db_path(root).exists():
+            return JSONResponse({"ok": False, "message": "this project has no harness database yet"}, status_code=409)
+        conn = db.connect(root, cfg)
+        try:
+            ok, msg = owner.allow_usage(conn, cfg)
+        finally:
+            conn.close()
+        return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 409)
+
     @app.get("/projects/{pid}/inbox", response_class=HTMLResponse)
     def inbox_page(request: Request, pid: int) -> HTMLResponse:
         return inbox_view(request, pid)

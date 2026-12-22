@@ -81,6 +81,8 @@ enabled = true                        # needs spike S7; false = terminal only, a
 poll_ms = 1000                        # how often the MCP server looks for undelivered owner messages
 ack_timeout_s = 120                   # dashboard warns when a message is not acknowledged in time
 max_message_chars = 4000              # longer review reasons or answers are refused on the page
+ask_owner_tool = false                # true: the orchestrator may also put questions on the dashboard Inbox with an MCP
+                                      # call; false: it asks in the terminal (dashboard Terminal page), fewer tokens
 
 [limits]
 max_parallel_writers = 3              # D-128: unrelated ready tasks run together, up to this many writers (2 if a bursty Pro window)

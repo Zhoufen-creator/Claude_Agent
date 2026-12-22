@@ -39,7 +39,7 @@
     <div class="sub">failed checks or unclear task cards</div></div>
   {{ usage_tiles(d.usage, d.budget, cfg.budget) }}
 </div>
-{% if d.budget.stop %}<div class="callout err" style="margin-bottom:16px"><strong>New work is paused:</strong> {{ d.budget.stop }}</div>{% endif %}
+{% if d.budget.stop %}<div class="callout err" style="margin-bottom:16px"><strong>New work is paused:</strong> {{ d.budget.stop }}{% if cfg.budget.mode == 'subscription' and not d.budget.stale %} <button type="button" class="btn" data-allow-usage>Continue past the limit until it resets</button>{% endif %}</div>{% endif %}
 
 {% if p.status != 'approved' and not d.total %}
 <h2>Proposed tasks</h2>

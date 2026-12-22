@@ -151,6 +151,7 @@ def validate(cfg: Config) -> list[str]:
     if not isinstance(cfg.get("dispatch", {}).get("inject_context", True), bool):
         p.append("dispatch.inject_context must be true or false")
     for key, on in (("channel.enabled", cfg.get("channel", {}).get("enabled")),
+                    ("channel.ask_owner_tool", cfg.get("channel", {}).get("ask_owner_tool")),
                     ("terminal.enabled", cfg.get("terminal", {}).get("enabled"))):
         if not isinstance(on, bool):
             p.append(f"{key} must be true or false")

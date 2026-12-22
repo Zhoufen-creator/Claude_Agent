@@ -183,6 +183,18 @@
   window.addEventListener("beforeunload", H.stopSummaries);
   nextSummary();
 
+  /* ---------- go on past a usage limit */
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest && e.target.closest("[data-allow-usage]");
+    if (!btn) return;
+    btn.disabled = true;
+    postJSON(H.base + "/usage/allow", {}).then(function (ok) {
+      btn.disabled = false;
+      var live = document.getElementById("live");
+      if (ok && live && window.htmx) window.htmx.trigger(live, "refresh");
+    });
+  });
+
   /* ---------- navigation badges */
   function setBadge(key, n, soft) {
     var b = document.querySelector('[data-badge="' + key + '"]');

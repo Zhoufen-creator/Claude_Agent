@@ -24,9 +24,8 @@ or .claude/**.
    EVIDENCE: <replan only: failing task ids, check output summary, reviewer findings>
    ```
    Do not plan yourself; skim docs only as needed to judge results.
-2. If the planner returns open questions, put them on the dashboard with
-   `ask_owner(kind="plan_questions", question=<one numbered list>)` and **end your turn**; do not decide product
-   or architecture questions yourself. Otherwise tell the owner in one line that plan `<id>` revision `<r>` is
+2. If the planner returns open questions, write them in the terminal as one numbered list and **end your turn**; do
+   not decide product or architecture questions yourself. Otherwise tell the owner in one line that plan `<id>` revision `<r>` is
    ready for review on the dashboard (or `harness plan show` / `harness plan approve`), and **end your turn**.
    Never poll for approval. Continue when a harness channel event arrives or the owner writes in the terminal,
    then call `get_status`: `approved` → step 3; `rejected` → re-dispatch the planner with `MODE: replan` and the
@@ -51,11 +50,11 @@ or .claude/**.
 4. When a task hits `max_attempts` or results show the plan is wrong, dispatch the planner with `MODE: replan`
    and the evidence (new revision → owner approval).
 5. Stop and ask the owner when: a usage limit is reached (5-hour or weekly at `[budget]` stop; give the usage and the
-   reset time; the harness adds the answers "continue" and "wait", and "continue" lets you dispatch again until that
-   window resets); docs are ambiguous; a task hits
-   `max_attempts` and a replan needs a decision; a guard deny reason cannot be resolved. Ask with
-   `ask_owner(kind=usage_limit|max_attempts|blocked|other, question, task_id?, options?)`, repeat the question in
-   one line in the terminal, and **end your turn**.
+   reset time; the owner lifts the limit with the button on the dashboard Board and you get an `answer` event, or
+   waits for the reset); docs are ambiguous; a task hits
+   `max_attempts` and a replan needs a decision; a guard deny reason cannot be resolved. Ask in the terminal, short
+   and complete, with numbered options when there are choices, and **end your turn**: the owner reads and answers in
+   the terminal.
 6. Finish with a summary written to `.harness/runs/summary-<plan_id>.md` and a short chat summary.
 7. Overrides (`route_task(..., override={model, effort, reason})`): only upward, only with a concrete reason
    (e.g. "previous attempt failed on a concurrency bug").

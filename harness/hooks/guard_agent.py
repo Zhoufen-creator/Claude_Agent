@@ -48,8 +48,9 @@ def _budget_reason(conn: sqlite3.Connection, cfg: dict[str, Any], plan_id: str |
                                                       "token cap budget.plan_tokens_fallback applies")
     if b["stop"]:
         return (f"usage limit reached: {b['stop']}. Do not dispatch more subagents: finish running tasks, write the "
-                "summary and ask the owner with ask_owner(kind=usage_limit). If the owner answers to continue, "
-                "dispatches are allowed again until that window resets.")
+                "summary and ask the owner in the terminal whether to continue. The owner lifts the limit with the button "
+                "on the dashboard Board (or `harness usage allow` in another terminal); dispatches are then allowed "
+                "again until that window resets.")
     return None
 
 

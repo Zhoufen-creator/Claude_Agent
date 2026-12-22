@@ -13,12 +13,13 @@ from typing import Any
 from . import channel, config, db, service
 
 BASE_INSTRUCTIONS = ("Claude Code Harness: plan state, routing and evaluation live here. Use get_status to read "
-                     "state, route_task before every Agent dispatch, decide_task after results, ask_owner for "
-                     "questions to the owner. Plans need owner approval (dashboard review page or harness plan "
-                     "approve), which no tool can do.")
+                     "state, route_task before every Agent dispatch, decide_task after results. Plans need owner "
+                     "approval (dashboard review page or harness plan approve), which no tool can do.")
 
 
-def build_server(root: Path, channel_on: bool = False) -> Any:
+def build_server(root: Path, channel_on: bool = False, ask_owner_tool: bool = False) -> Any:
+    """`ask_owner_tool` (`channel.ask_owner_tool`): offer `ask_owner`. Off by default: the orchestrator asks in the
+    terminal, and a tool that is not offered costs no tokens."""
     from mcp.server.mcpserver import MCPServer
 
     server = MCPServer(
@@ -52,12 +53,14 @@ def build_server(root: Path, channel_on: bool = False) -> Any:
         pass them before acting on a harness channel event. verbose=true adds task cards and routing signals."""
         return _run(lambda conn, cfg: service.get_status(conn, cfg, verbose, ack))
 
-    @server.tool()
     def ask_owner(kind: str, question: str, task_id: str | None = None, options: list[str] | None = None) -> str:
         """Put a question on the owner's dashboard inbox. kind: plan_questions | usage_limit | max_attempts |
         blocked | other. Several related questions go in one call as a numbered list; options: up to 6 answer
         choices. Then end your turn: the answer arrives as a harness channel event or in the terminal."""
         return _run(lambda conn, cfg: service.ask_owner(conn, cfg, kind, question, task_id, options))
+
+    if ask_owner_tool:
+        server.tool()(ask_owner)
 
     @server.tool()
     def route_task(task_id: str, role: str, override: dict[str, Any] | None = None) -> str:
@@ -97,13 +100,13 @@ def build_server(root: Path, channel_on: bool = False) -> Any:
     return server
 
 
-async def serve_stdio(root: Path, channel_on: bool) -> None:
+async def serve_stdio(root: Path, channel_on: bool, ask_owner_tool: bool = False) -> None:
     """stdio server; with the channel on, also declare the capability and run the delivery pump (D-126)."""
     import anyio
     from mcp.server.stdio import stdio_server
     from mcp.types import NotificationParams
 
-    server = build_server(root, channel_on)
+    server = build_server(root, channel_on, ask_owner_tool)
     low = server._lowlevel_server  # the high-level API has no hook for experimental capabilities
     ready = anyio.Event()
 
@@ -128,5 +131,5 @@ def main(project: str | None = None) -> int:
         cfg = config.load(root)
     except config.ConfigError:
         cfg = config.defaults()
-    anyio.run(serve_stdio, root, channel.active(cfg))
+    anyio.run(serve_stdio, root, channel.active(cfg), cfg["channel"]["ask_owner_tool"])
     return 0
