@@ -59,7 +59,7 @@ class Prefetcher:
             if key in self.seen:
                 continue
             self.seen.add(key)
-            for card in prop["tasks"]:
+            for card in prop["review_tasks"]:  # unchanged cards were summarised for an earlier revision
                 self.jobs.put((cfg, card))
                 queued += 1
         return queued

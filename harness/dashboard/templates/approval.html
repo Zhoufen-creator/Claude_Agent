@@ -32,13 +32,18 @@
 {% if can_send %}<form method="post" action="{{ base }}/approval" class="review-form" id="review" autocomplete="off">
   <input type="hidden" name="token" value="{{ token }}">{% endif %}
 <div class="panel">
-  <h2>Tasks</h2>
-  <p class="muted small">Mark each task OK or write a comment on it, not both: a comment clears the OK mark and OK clears the comment. All OK approves the revision; any comment sends it back to the planner with your comments.</p>
-  {% for t in d.tasks %}
+  <h2>{% if d.approved_revision %}Tasks to review: {{ d.review_tasks | length }} new or changed{% else %}Tasks{% endif %}</h2>
+  <p class="muted small">Mark each task OK or write a comment on it, not both: a comment clears the OK mark and OK clears the comment. All OK approves the revision; any comment sends it back to the planner with your comments.{% if d.approved_revision %} Only tasks this revision adds or changes are listed: the others were approved in revision {{ d.approved_revision }}.{% endif %}</p>
+  {% if d.removed %}
+  <div class="callout">Removed in this revision (their open work is abandoned on approval):
+    {% for t in d.removed %}<span class="mono">{{ t.id }}</span> {{ t.title }}{{ ' · ' if not loop.last }}{% endfor %}</div>
+  {% endif %}
+  {% if not d.review_tasks %}<p class="muted">No task is new or changed{% if d.removed %}: this revision only removes tasks{% endif %}. Send approves it unless you write a general comment.</p>{% endif %}
+  {% for t in d.review_tasks %}
   <div class="review-task" data-task="{{ t.id }}">
-    <div class="rt-head"><span class="mono">{{ t.id }}</span> <strong>{{ t.title }}</strong>
+    <div class="rt-head"><span class="mono">{{ t.id }}</span> <span class="chip {{ 'c-ready' if t.change == 'new' else 'c-awaiting' }}">{{ t.change }}</span> <strong>{{ t.title }}</strong>
       <span class="muted small">· {{ t.agent }} · review {{ t.review }}{% if t.depends_on %} · after {{ t.depends_on | join(', ') }}{% endif %}</span></div>
-    {% if cfg.summary.enabled %}{{ summary_block(t, src=base ~ '/p/summary/' ~ t.id ~ '?revision=' ~ d.revision) }}
+    {% if cfg.summary.enabled %}{{ summary_block(t, src=base ~ '/p/summary/' ~ t.id ~ '?revision=' ~ d.revision, queued=true) }}
     {% else %}{{ card_detail(t) }}{% endif %}
     {% if can_send %}
     <div class="rt-review">
@@ -48,6 +53,11 @@
     {% endif %}
   </div>
   {% endfor %}
+  {% if d.approved_revision and d.unchanged %}
+  <details class="unchanged"><summary>{{ d.unchanged | length }} unchanged task{{ 's' if d.unchanged | length > 1 }} (already approved)</summary>
+    <ul class="small">{% for t in d.unchanged %}<li><span class="mono">{{ t.id }}</span> {{ t.title }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
 </div>
 
 <div class="panel">
@@ -62,6 +72,7 @@
   <p class="muted small">Logged in as the owner · <a href="/logout">Log out</a></p>
   <label>General comment (optional; any comment sends the plan back) <textarea name="general" rows="2"></textarea></label>
   <div class="actions">
+    {% if d.review_tasks | length > 1 %}<button type="button" class="btn" id="all-ok">Mark all {{ d.review_tasks | length }} tasks OK</button>{% endif %}
     <button type="submit" class="btn primary" id="send">Send review</button>
     <span class="muted small" id="send-hint">Mark every task OK or comment on it first.</span>
   </div>
@@ -100,6 +111,23 @@
   }
   form.addEventListener('input', exclusive);
   form.addEventListener('change', exclusive);
+  // One click for a long revision: every task without a comment gets OK; commented tasks keep their comment.
+  var allOk = document.getElementById('all-ok');
+  if (allOk) allOk.addEventListener('click', function () {
+    form.querySelectorAll('.review-task').forEach(function (t) {
+      var id = t.getAttribute('data-task');
+      if (!form.querySelector('textarea[name="comment:' + id + '"]').value.trim())
+        form.querySelector('input[name="ok:' + id + '"]').checked = true;
+    });
+    update();
+    send.focus();
+  });
+  // Sending must not wait behind summaries still loading: stop them first (dashboard.js).
+  form.addEventListener('submit', function () {
+    if (window.HARNESS && window.HARNESS.stopSummaries) window.HARNESS.stopSummaries();
+    send.disabled = true;
+    send.textContent = 'Sending…';
+  });
   update();
 })();
 </script>

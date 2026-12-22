@@ -94,6 +94,42 @@
 
   if (!H.base) return;  // the rest is for project pages
 
+  /* ---------- owner summaries, one at a time
+     The server answers summaries one by one (one Ollama request at a time). Asking for all of them at once
+     would hold every browser connection to the dashboard (about 6) until they finish, so a review's Send and
+     the badge polls would wait minutes behind them. Here at most one summary request is open, and
+     stopSummaries() ends it at once (the review form calls it on Send). */
+  var sumQueue = Array.prototype.slice.call(document.querySelectorAll("[data-summary-src]"));
+  var sumCtl = null, sumStopped = false;
+  function nextSummary() {
+    if (sumStopped) return;
+    var el = sumQueue.shift();
+    if (!el) return;
+    sumCtl = window.AbortController ? new AbortController() : null;
+    fetch(el.getAttribute("data-summary-src"), {credentials: "same-origin", signal: sumCtl ? sumCtl.signal : undefined})
+      .then(function (r) { return r.ok ? r.text() : null; })
+      .then(function (html) {
+        if (html && el.isConnected) {
+          var box = document.createElement("div");
+          box.innerHTML = html;
+          var fresh = box.firstElementChild;
+          if (fresh) {
+            var wasOpen = el.querySelector("details[open]");  // keep "Chi tiết" open if the owner opened it
+            el.replaceWith(fresh);
+            if (wasOpen && fresh.querySelector("details")) fresh.querySelector("details").open = true;
+          }
+        }
+      })
+      .catch(function () { /* stopped, or the server is busy: the card text is still under Chi tiết */ })
+      .then(function () { sumCtl = null; nextSummary(); });
+  }
+  H.stopSummaries = function () {
+    sumStopped = true;
+    if (sumCtl) sumCtl.abort();
+  };
+  window.addEventListener("beforeunload", H.stopSummaries);
+  nextSummary();
+
   /* ---------- navigation badges */
   function setBadge(key, n, soft) {
     var b = document.querySelector('[data-badge="' + key + '"]');
