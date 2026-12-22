@@ -2,7 +2,7 @@
 
 The dashboard server watches every registered project. When it sees a plan revision that is `proposed` and that it
 has not handled yet, it summarises that revision's cards in the background. Requests go through `summary.get`,
-which holds the process-wide lock (one request to Ollama at a time, shared with on-view requests) and the cache,
+which holds the process-wide lock (one model request at a time, shared with on-view requests) and the cache,
 so the review page later finds them ready. A card not ready yet still loads on view.
 """
 

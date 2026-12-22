@@ -148,7 +148,7 @@
   if (!H.base) return;  // the rest is for project pages
 
   /* ---------- owner summaries, one at a time
-     The server answers summaries one by one (one Ollama request at a time). Asking for all of them at once
+     The server answers summaries one by one (one model request at a time). Asking for all of them at once
      would hold every browser connection to the dashboard (about 6) until they finish, so a review's Send and
      the badge polls would wait minutes behind them. Here at most one summary request is open, and
      stopSummaries() ends it at once (the review form calls it on Send). */

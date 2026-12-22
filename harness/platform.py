@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import sys
 from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -243,3 +244,21 @@ def transcript_usage(transcript: Path) -> dict[str, int] | None:
 
 def which(name: str) -> str | None:
     return shutil.which(name)
+
+
+def user_env_value(name: str) -> str | None:
+    """A variable from the persistent user/system environment (Windows registry), else from this process."""
+    if sys.platform == "win32":
+        import winreg
+
+        for hive, key in ((winreg.HKEY_CURRENT_USER, "Environment"),
+                          (winreg.HKEY_LOCAL_MACHINE,
+                           r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
+            try:
+                with winreg.OpenKey(hive, key) as k:
+                    value, _ = winreg.QueryValueEx(k, name)
+                    return str(value)
+            except OSError:
+                continue
+        return None
+    return os.environ.get(name)

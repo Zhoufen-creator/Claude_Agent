@@ -14,6 +14,7 @@ from typing import Any
 from . import config, db
 from . import platform as plat
 from .compat import MIN_CLAUDE_CODE_VERSION, MIN_CLAUDE_CODE_VERSION_CHANNEL
+from .platform import user_env_value
 
 KNOWN_FRONTMATTER = {"name", "description", "tools", "disallowedTools", "model", "effort", "maxTurns", "skills",
                      "permissionMode", "color", "mcpServers", "hooks", "memory", "background", "isolation"}
@@ -299,34 +300,26 @@ def check_summary(r: Report, cfg: dict[str, Any], models: Callable[[dict[str, An
         return
     from .dashboard import summary
 
+    if s.get("provider") == "groq":
+        g = s["groq"]
+        if summary.groq_key(cfg):
+            r.add("OK", "card summaries", f"Groq {g['model']} ({g['api_key_env']} is set; not called here, to save quota); "
+                                          f"{s['model']} in Ollama takes over when Groq cannot answer")
+            return
+        no_key = f" ({g['api_key_env']} is not set, so Groq is not used: setx {g['api_key_env']} <key>)"
+    else:
+        no_key = ""
     names = (models or summary.ollama_models)(cfg)
     fix = ("start Ollama, or fix `summary.model` with the name from `ollama list`; the dashboard shows English "
            "cards meanwhile")
     if names is None:
-        r.add("WARN", "card summaries", f"Ollama does not answer at {s['endpoint']}: {fix}")
+        r.add("WARN", "card summaries", f"Ollama does not answer at {s['endpoint']}: {fix}{no_key}")
     elif not summary.model_present(s["model"], names):
         r.add("WARN", "card summaries", f"model {s['model']!r} is not in Ollama ({', '.join(names) or 'no models'}): "
-                                        f"{fix}")
+                                        f"{fix}{no_key}")
     else:
-        r.add("OK", "card summaries", f"Ollama answers at {s['endpoint']} with {s['model']}")
+        r.add("OK", "card summaries", f"Ollama answers at {s['endpoint']} with {s['model']}{no_key}")
 
-
-def user_env_value(name: str) -> str | None:
-    """A variable from the persistent user/system environment (Windows registry), else from this process."""
-    if sys.platform == "win32":
-        import winreg
-
-        for hive, key in ((winreg.HKEY_CURRENT_USER, "Environment"),
-                          (winreg.HKEY_LOCAL_MACHINE,
-                           r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
-            try:
-                with winreg.OpenKey(hive, key) as k:
-                    value, _ = winreg.QueryValueEx(k, name)
-                    return str(value)
-            except OSError:
-                continue
-        return None
-    return os.environ.get(name)
 
 
 SERVER = "harness"  # the name of the harness server in .mcp.json

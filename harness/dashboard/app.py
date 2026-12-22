@@ -432,7 +432,7 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
 
     @app.get("/projects/{pid}/p/summary/{task_id}", response_class=HTMLResponse)
     def p_summary(request: Request, pid: int, task_id: str, revision: int | None = None) -> HTMLResponse:
-        """One card's owner summary (D-128): from the cache, else one Ollama call; the English card on failure."""
+        """One card's owner summary (D-128): from the cache, else one model call; the English card on failure."""
         _, root = project(pid)
         cfg = project_cfg(root)
         card = with_conn(root, cfg, lambda c: queries.card_of(c, task_id, revision))
@@ -441,7 +441,7 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         s = summary.get(cfg, card)
         t = {**card, "id": task_id, "review": card.get("review", "auto")}
         return templates.TemplateResponse(request, "_summary.html", {"t": t, "s": s,
-                                                                     "model": cfg["summary"]["model"]})
+                                                                     "model": s["model"] if s else None})
 
     @app.get("/projects/{pid}/p/activity", response_class=HTMLResponse)
     def p_activity(request: Request, pid: int) -> HTMLResponse:

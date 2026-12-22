@@ -122,12 +122,23 @@ inject_context = false                # true: the guard adds ## Context to the A
 
 [summary]                             # D-128: owner-facing card summaries on the dashboard (ARCHITECTURE §10.7)
 enabled = true
+provider = "groq"                     # groq: [summary.groq] first, the local model when it cannot answer | ollama: local only
 endpoint = "http://localhost:11434"   # Ollama; must be a loopback address
 model = "qwen3:4b-instruct-2507-q4_K_M"   # the owner's installed model (D-130); check with `ollama list`
 language = "vi"
 timeout_s = 30
 disable_thinking = true               # Qwen 3 answers faster without its thinking mode
 probe_timeout_s = 3                   # D-130: doctor check 15 waits at most this long for Ollama's model list
+
+[summary.groq]                        # redacted card text is sent to this service (owner's choice, 2026-12-22)
+endpoint = "https://api.groq.com/openai/v1"   # OpenAI-compatible; https only
+model = "openai/gpt-oss-120b"
+api_key_env = "GROQ_API_KEY"          # without this key every summary comes from the local model
+reasoning_effort = "low"              # low | medium | high; reasoning tokens count against the free quota
+max_output_tokens = 1024
+timeout_s = 20
+max_wait_s = 10                       # a rate limit that clears within this is waited out (about what the local model
+                                      # needs per card); during a longer one the local model writes the summaries
 
 [reports]
 max_words = 300                       # D-011; final reply = report
