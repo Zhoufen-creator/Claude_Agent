@@ -12,7 +12,7 @@ paths = ["README.md", "docs/**", "harness.toml", ".mcp.json", ".claude/**",
 snapshot_exclude = [".harness/harness.db*", ".harness/plan.json", ".claude/settings.local.json"]
 
 [jev]
-enabled = false                       # false = fallback-only routing (no key needed). Set true once D-103 is decided.
+enabled = true                       # false = fallback-only routing (no key needed). Set true once D-103 is decided.
 endpoint = "https://api.typesafe.ai/v1/systemone"   # provider switch = endpoint + model (D-117)
 model = "jev-latest"
 api_key_env = "TYPESAFE_API_KEY"
