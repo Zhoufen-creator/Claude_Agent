@@ -410,9 +410,11 @@ def test_mcp_tools_registered(project: Path) -> None:
     server = build_server(project)
     tools = asyncio.run(server.list_tools())
     names = {t.name for t in tools}
-    assert names == {"submit_plan", "get_status", "get_ready_batch", "route_task", "decide_task", "submit_review", "ask_owner",
+    assert names == {"submit_plan", "get_status", "get_ready_batch", "route_task", "decide_task", "submit_review",
                      "get_task_context"}
     assert not any("approve" in n for n in names)
+    with_ask = asyncio.run(build_server(project, ask_owner_tool=True).list_tools())  # channel.ask_owner_tool = true
+    assert {t.name for t in with_ask} == names | {"ask_owner"}
 
 
 def test_mcp_submit_and_status(project: Path) -> None:

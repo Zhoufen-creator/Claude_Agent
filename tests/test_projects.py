@@ -208,6 +208,22 @@ def test_down_stale_pid(monkeypatch: pytest.MonkeyPatch) -> None:
     assert killed == [123456] and not pid_file.exists()
 
 
+def test_down_keeps_a_dashboard_with_open_terminals_unless_forced(monkeypatch: pytest.MonkeyPatch,
+                                                                  capsys: pytest.CaptureFixture[str]) -> None:
+    from harness.dashboard.app import PID_NAME
+
+    pid_file = registry.app_dir() / PID_NAME
+    pid_file.parent.mkdir(parents=True, exist_ok=True)
+    pid_file.write_text("123456", encoding="utf-8")
+    killed: list[int] = []
+    monkeypatch.setattr(launcher.os, "kill", lambda pid, sig: killed.append(pid))
+    monkeypatch.setattr(launcher, "open_terminals", lambda cfg: 1)
+    assert cli.main(["dashboard", "--down"]) == 1
+    assert killed == [] and pid_file.exists() and "--force" in capsys.readouterr().out
+    assert cli.main(["dashboard", "--down", "--force"]) == 0
+    assert killed == [123456] and not pid_file.exists()
+
+
 def test_harness_down_removed(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
         cli.main(["down"])
@@ -222,7 +238,7 @@ def test_harness_down_removed(capsys: pytest.CaptureFixture[str]) -> None:
 ])
 def test_down_and_set_pin_run_alone(argv: list[str], monkeypatch: pytest.MonkeyPatch,
                                     capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(launcher, "stop_dashboard", lambda cfg, out=print: pytest.fail("must not stop"))
+    monkeypatch.setattr(launcher, "stop_dashboard", lambda cfg, out=print, force=False: pytest.fail("must not stop"))
     monkeypatch.setattr(cli, "set_pin", lambda cfg, ask=None: pytest.fail("must not set a PIN"))
     assert cli.main(argv) == 2
     assert "cannot be combined" in capsys.readouterr().err

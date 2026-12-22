@@ -468,7 +468,8 @@ def test_doctor_run_includes_check_14(project) -> None:  # type: ignore[no-untyp
 
 def test_channel_config_defaults_and_validation(cfg) -> None:  # type: ignore[no-untyped-def]
     d = config.defaults()["channel"]
-    assert d == {"enabled": True, "poll_ms": 1000, "ack_timeout_s": 120, "max_message_chars": 4000}
+    assert d == {"enabled": True, "poll_ms": 1000, "ack_timeout_s": 120, "max_message_chars": 4000,
+                 "ask_owner_tool": False}
     assert config.validate(config.defaults()) == []
     for key, bad in (("poll_ms", 0), ("ack_timeout_s", -1), ("max_message_chars", "4000"), ("enabled", "yes")):
         c = config.defaults()
@@ -495,8 +496,8 @@ def test_submit_plan_next_text(project, cfg, conn) -> None:  # type: ignore[no-u
 def test_templates_follow_protocol() -> None:
     orch = config.template_text("agents/orchestrator.md")
     assert "owner_messages" in orch  # step 0
-    assert 'ask_owner(kind="plan_questions"' in orch and "Never poll for approval" in orch  # step 2
-    assert "ask_owner(kind=usage_limit|max_attempts|blocked|other" in orch  # step 5
+    assert "write them in the terminal as one numbered list" in orch and "Never poll for approval" in orch  # step 2
+    assert "Ask in the terminal" in orch and "ask_owner" not in orch  # step 5: no MCP call for a question
     assert '<channel source="harness"' in orch and "ack: [message_id]" in orch  # step 8
     assert orch.count("end your turn") >= 3
     planner = config.template_text("agents/planner.md")
