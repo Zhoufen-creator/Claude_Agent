@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -226,8 +227,31 @@ INIT_FILES = {
 }
 
 
-def init_project(target: Path) -> list[str]:
-    """Install templates; never overwrite: an existing different file gets `<name>.harness-suggested` beside it."""
+def _force_write(p: Path, dest: str, text: str, old: str) -> list[str]:
+    """Overwrite with the template, saving the old file as `<name>.bak`; harness.toml keeps its own values."""
+    msgs = []
+    if dest == config.CONFIG_NAME:
+        from . import toml_sync
+
+        try:
+            text, kept, dropped = toml_sync.rebase(old, text)
+        except (ValueError, KeyError, TypeError, tomllib.TOMLDecodeError) as e:
+            msgs.append(f"could not carry over harness.toml values ({e}); set them again from {dest}.bak")
+            kept, dropped = [], []
+        if kept:
+            msgs.append(f"  kept project values: {', '.join(kept)}")
+        if dropped:
+            msgs.append(f"  dropped keys the template no longer has: {', '.join(dropped)}")
+        if text == old:
+            return [f"unchanged {dest}"]
+    p.with_name(p.name + ".bak").write_text(old, encoding="utf-8")
+    p.write_text(text, encoding="utf-8")
+    return [f"updated {dest} (old copy in {dest}.bak)", *msgs]
+
+
+def init_project(target: Path, force: bool = False) -> list[str]:
+    """Install templates. Without force an existing different file is kept and the template goes to
+    `<name>.harness-suggested`; with force it is overwritten (old copy in `<name>.bak`)."""
     from . import db
 
     msgs = []
@@ -238,8 +262,13 @@ def init_project(target: Path) -> list[str]:
         if not p.exists():
             p.write_text(text, encoding="utf-8")
             msgs.append(f"created {dest}")
-        elif p.read_text(encoding="utf-8") == text:
+        elif (old := p.read_text(encoding="utf-8")) == text:
             msgs.append(f"unchanged {dest}")
+        elif force:
+            msgs.extend(_force_write(p, dest, text, old))
+            stale = p.with_name(p.name + ".harness-suggested")
+            if stale.exists():
+                stale.unlink()
         else:
             s = p.with_name(p.name + ".harness-suggested")
             s.write_text(text, encoding="utf-8")
@@ -268,7 +297,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     if not target.is_dir():
         print(f"not a directory: {target}", file=sys.stderr)
         return 1
-    for m in init_project(target):
+    for m in init_project(target, force=args.force):
         print(m)
     print("\nNext: harness doctor   (then start the orchestrator with: claude --agent orchestrator)")
     return 0
@@ -499,6 +528,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     i = sub.add_parser("init", help="install harness files into a repo")
     i.add_argument("path", nargs="?", default=".")
+    i.add_argument("--force", action="store_true",
+                   help="overwrite harness files with the current templates (old copies in *.bak); "
+                        "harness.toml keeps the project's own values")
     i.set_defaults(fn=cmd_init)
     return p
 
