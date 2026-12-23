@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections import Counter
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
@@ -163,6 +164,46 @@ def find_cycle(graph: dict[Any, list[Any]]) -> list[Any] | None:
             if found:
                 return found
     return None
+
+
+def _longest_chain(deps: dict[str, list[str]]) -> list[str]:
+    """The longest `depends_on` chain, first task first. `deps` has no cycle (validated before)."""
+    best: dict[str, list[str]] = {}
+
+    def chain(tid: str) -> list[str]:
+        if tid not in best:
+            best[tid] = max((chain(d) for d in deps[tid] if d in deps), key=len, default=[]) + [tid]
+        return best[tid]
+
+    return max((chain(t) for t in deps), key=len, default=[])
+
+
+def advice(plan: dict[str, Any], cfg: dict[str, Any], done: set[str]) -> list[str]:
+    """What keeps the open tasks of a valid plan from running side by side, or makes each one slow. Never an error:
+    sometimes the docs need it that way."""
+    p = cfg["plan"]
+    limit, top = p["shared_warn_tasks"], p["advice_max_items"]
+    todo = [t for t in plan["tasks"] if t["id"] not in done]
+
+    def shared(key: str) -> str:
+        n = Counter(x for t in todo for x in set(t.get(key) or []))
+        hot = [(x, c) for x, c in sorted(n.items(), key=lambda kv: (-kv[1], kv[0])) if c > limit]
+        return ", ".join(f"{x} ({c} tasks)" for x, c in hot[:top]) + (f" and {len(hot) - top} more" if len(hot) > top else "")
+
+    out = []
+    files = shared("files")
+    if files:
+        out.append(f"files written by many tasks: {files}. Tasks that share a file never run at the same time: give each "
+                   "task a file of its own, or let one later task write the shared file")
+    chain = _longest_chain({t["id"]: list(t.get("depends_on") or []) for t in todo})
+    if len(chain) > limit and len(chain) > p["chain_warn_share"] * len(todo):
+        out.append(f"{len(chain)} of {len(todo)} open tasks form one dependency chain ({chain[0]} ... {chain[-1]}), so they "
+                   "run one after another: keep only the depends_on a task cannot start without")
+    cmds = shared("checks")
+    if cmds:
+        out.append(f"the same check on many tasks: {cmds}. Give each task checks for its own files and run the full "
+                   "command once, in a last task that depends on the others")
+    return out
 
 
 # ---------------------------------------------------------------- revisions
@@ -330,11 +371,15 @@ def submit(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_obj: 
             (plan_id, revision, db.now(), plan_obj["goal"], json.dumps(plan_obj), PROPOSED),
         )
     export(conn, root)
+    closed = {r["task_id"] for r in db.rows(conn, "SELECT task_id FROM tasks WHERE plan_id = ? AND status IN ('done',"
+                                                  "'abandoned')", (plan_id,))}
+    tips = advice(plan_obj, cfg, closed)
     return {
         "plan_id": plan_id,
         "revision": revision,
         "status": PROPOSED,
         "task_count": len(plan_obj["tasks"]),
+        **({"advice": tips} if tips else {}),
         "next": f"tell the owner the plan is ready for review on the dashboard (or harness plan approve {plan_id}), "
                 "then end your turn",
     }
