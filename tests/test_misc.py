@@ -17,8 +17,8 @@ from harness.router.jev_client import JevClient, JevError, build_state, parse_an
 from tests.conftest import card, make_plan, submit_and_approve, write_transcript
 
 SL = {"session_id": "s1", "model": {"display_name": "Opus"}, "context_window": {"used_percentage": 34},
-      "rate_limits": {"five_hour": {"used_percentage": 42, "resets_at": 1764780000},
-                      "seven_day": {"used_percentage": 18, "resets_at": 1765000000}},
+      "rate_limits": {"five_hour": {"used_percentage": 42, "resets_at": 2000000000},
+                      "seven_day": {"used_percentage": 18, "resets_at": 2000400000}},
       "cost": {"total_cost_usd": 1.25}}
 
 
@@ -290,7 +290,7 @@ def test_config_validation(tmp_path: Path) -> None:
 
 
 def test_reports_max_words_config(tmp_path: Path) -> None:
-    assert config.defaults()["reports"]["max_words"] == 300
+    assert config.defaults()["reports"]["max_words"] == 450  # the agent prompts say 300
     assert "provider" not in config.defaults()["jev"] and "summary_max_words" not in config.defaults()["limits"]
     (tmp_path / "harness.toml").write_text("[reports]\nmax_words = 0\n")
     with pytest.raises(config.ConfigError) as e:
@@ -388,7 +388,8 @@ GOOD_REPORT = ("<!-- T-001 attempt 1 · implementer · sonnet/medium -->\n## Res
     ("<!-- header -->\n   \n", False, "empty"),
     ("## Result: done\n## Changes\nx\n## Open issues\n", False, "missing section(s): ## Acceptance criteria"),
     ("## Results\n## Changes\n## Acceptance criteria\n## Open issues\n", False, "missing section(s): ## Result"),
-    (GOOD_REPORT + "word " * 300, False, "words, limit 300"),
+    (GOOD_REPORT + "word " * 350, True, ""),  # a little over the 300 the agents are told: accepted
+    (GOOD_REPORT + "word " * 450, False, "words, limit 450"),
 ])
 def test_report_valid(tmp_path: Path, text: str | None, passed: bool, needle: str) -> None:
     if text is not None:
@@ -462,3 +463,13 @@ def test_recorded_payload_is_redacted() -> None:
                              "tool_response": {"stdout": f"Bearer {key}"}}, 10000)
     assert key not in stored
     json.loads(stored)  # still valid JSON
+
+
+def test_config_is_parsed_once_but_never_shared(project: Path) -> None:
+    first = config.load(project)
+    first["dashboard"]["poll_ms"] = -1
+    first["routing"]["allowed_tiers"].clear()
+    assert config.load(project)["dashboard"]["poll_ms"] > 0 and config.defaults()["routing"]["allowed_tiers"]
+    f = project / "harness.toml"
+    f.write_text("[dashboard]\npoll_ms = 4321\n", encoding="utf-8")
+    assert config.load(project)["dashboard"]["poll_ms"] == 4321  # an edit counts at once

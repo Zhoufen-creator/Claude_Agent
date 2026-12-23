@@ -143,7 +143,8 @@ max_wait_s = 10                       # a rate limit that clears within this is 
                                       # needs per card); during a longer one the local model writes the summaries
 
 [reports]
-max_words = 300                       # D-011; final reply = report
+max_words = 450                       # D-011; final reply = report. The agents are told 300: the gap keeps a report
+                                      # that runs a little over from costing another subagent turn
 
 [dashboard]
 host = "127.0.0.1"

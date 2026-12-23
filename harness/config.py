@@ -6,8 +6,10 @@ source of default values; a project's harness.toml is deep-merged over it.
 
 from __future__ import annotations
 
+import copy
 import os
 import tomllib
+from functools import lru_cache
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -30,8 +32,18 @@ def template_text(name: str) -> str:
     return resources.files("harness").joinpath("templates", *name.split("/")).read_text(encoding="utf-8")
 
 
+@lru_cache(maxsize=32)
+def _parsed(text: str) -> Config:
+    return tomllib.loads(text)
+
+
+def _parse(text: str) -> Config:
+    """Parsing takes most of a dashboard request, and every request reads the same few files: parse each text once."""
+    return copy.deepcopy(_parsed(text))
+
+
 def defaults() -> Config:
-    return tomllib.loads(template_text(CONFIG_NAME))
+    return _parse(template_text(CONFIG_NAME))
 
 
 def _merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
@@ -64,7 +76,7 @@ def load(root: Path) -> Config:
     path = root / CONFIG_NAME
     if path.is_file():
         try:
-            user = tomllib.loads(path.read_text(encoding="utf-8"))
+            user = _parse(path.read_text(encoding="utf-8"))
         except tomllib.TOMLDecodeError as e:
             raise ConfigError(f"{path}: {e}") from e
         cfg = _merge(cfg, user)
