@@ -191,6 +191,7 @@ def test_up_has_no_browser_flag(tmp_path: Path) -> None:
 
 def test_down_without_dashboard(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(launcher, "dashboard_state", lambda cfg: "none")
+    monkeypatch.setattr(launcher, "open_terminals", lambda cfg: 0)  # not the owner's real dashboard
     lines: list[str] = []
     assert launcher.stop_dashboard(config.defaults(), out=lines.append) == 0
     assert "nothing to stop" in lines[0]
@@ -204,6 +205,7 @@ def test_down_stale_pid(monkeypatch: pytest.MonkeyPatch) -> None:
     pid_file.write_text("123456", encoding="utf-8")
     killed: list[int] = []
     monkeypatch.setattr(launcher.os, "kill", lambda pid, sig: killed.append(pid))
+    monkeypatch.setattr(launcher, "open_terminals", lambda cfg: 0)  # not the owner's real dashboard
     assert cli.main(["dashboard", "--down"]) == 0  # `harness dashboard --down` replaces `harness down`
     assert killed == [123456] and not pid_file.exists()
 
