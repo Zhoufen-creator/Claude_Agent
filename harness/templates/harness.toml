@@ -87,6 +87,11 @@ max_message_chars = 4000              # longer review reasons or answers are ref
 ask_owner_tool = false                # true: the orchestrator may also put questions on the dashboard Inbox with an MCP
                                       # call; false: it asks in the terminal (dashboard Terminal page), fewer tokens
 
+[session]                             # the orchestrator session started by `harness up`; other Claude Code sessions keep yours
+auto_compact_window = 150000          # tokens of context at which it is compacted (state is in the database, so nothing is
+                                      # lost); at least 100000, 0 = Claude Code decides
+claudeai_connectors = false           # claude.ai connectors (Drive, PubMed ...): their tool lists cost tokens in every agent
+
 [limits]
 max_parallel_writers = 3              # D-128: unrelated ready tasks run together, up to this many writers (2 if a bursty Pro window)
 max_parallel_readers = 2              # Pro: avoid bursts that drain the 5-hour window

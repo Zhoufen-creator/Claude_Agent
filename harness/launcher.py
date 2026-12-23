@@ -20,7 +20,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from . import channel, config, registry
+from . import channel, compat, config, registry
 from .dashboard.app import APP_ID, PID_NAME, url
 from .platform import which
 
@@ -131,7 +131,7 @@ def up(root: Path, *, init: Callable[[Path], list[str]], claude: bool = True,
         out("claude not found on PATH; install Claude Code, then run: claude --agent orchestrator")
         return 1
     args, env = claude_command(exe, cfg)
-    if env is not None:
+    if cfg["channel"]["enabled"]:
         out('owner channel on: Claude Code asks once to confirm development channels; choose '
             '"I am using this for local development" (D-126)')
     out(f"\nstarting the orchestrator in {root} (exit Claude Code to return here)\n")
@@ -139,15 +139,21 @@ def up(root: Path, *, init: Callable[[Path], list[str]], claude: bool = True,
 
 
 def claude_command(exe: str, cfg: dict[str, Any], base_env: Mapping[str, str] | None = None
-                   ) -> tuple[list[str], dict[str, str] | None]:
-    """The orchestrator command line and, with `channel.enabled`, its environment: `HARNESS_CHANNEL=1` for that
-    process only (and the MCP servers it spawns), never in the user environment (ARCHITECTURE §10.3, §10.6)."""
+                   ) -> tuple[list[str], dict[str, str]]:
+    """The orchestrator command line and its environment: `[session]`, and `HARNESS_CHANNEL=1` with `channel.enabled`.
+    They hold for that process only (and the MCP servers it spawns), never in the user environment (ARCHITECTURE §10.3,
+    §10.6). A `[session]` variable the owner already set in the shell wins."""
     args = [exe, "--agent", "orchestrator"]
-    if not cfg["channel"]["enabled"]:
-        return args, None
     env = dict(os.environ if base_env is None else base_env)
-    env[channel.ENV] = "1"
-    return args + ["--dangerously-load-development-channels", "server:harness"], env
+    s = cfg["session"]
+    if s["auto_compact_window"]:
+        env.setdefault(compat.ENV_COMPACT_WINDOW, str(s["auto_compact_window"]))
+    if not s["claudeai_connectors"]:
+        env.setdefault(compat.ENV_CLAUDEAI_CONNECTORS, "false")
+    if cfg["channel"]["enabled"]:
+        env[channel.ENV] = "1"
+        args += ["--dangerously-load-development-channels", "server:harness"]
+    return args, env
 
 
 def open_terminals(cfg: dict[str, Any]) -> int:

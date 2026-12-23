@@ -496,7 +496,7 @@ def test_looser_doc_references(project: Path, cfg, conn, entry: str, inlined: li
 @pytest.mark.parametrize("section,key,value", [
     ("reports", "hard_max_words", 0), ("checks", "reuse_max_age_s", -1), ("checks", "lock_wait_s", "x"), ("checks", "lock_poll_s", 0),
     ("plan", "shared_warn_tasks", 0), ("plan", "chain_warn_share", 1.5), ("git", "timeout_s", 0), ("git", "exclude", "CLAUDE.md"),
-    ("git", "commit_on_accept", "yes"),
+    ("git", "commit_on_accept", "yes"), ("session", "auto_compact_window", 50000), ("session", "claudeai_connectors", 1),
 ])
 def test_new_keys_are_validated(section: str, key: str, value: Any) -> None:
     cfg = config.defaults()

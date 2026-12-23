@@ -14,6 +14,8 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from . import compat
+
 TIERS = ("haiku", "sonnet", "opus")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 CONFIG_NAME = "harness.toml"
@@ -176,9 +178,13 @@ def validate(cfg: Config) -> list[str]:
     ex = cfg.get("git", {}).get("exclude")
     if not isinstance(ex, list) or not all(isinstance(x, str) for x in ex):
         p.append("git.exclude must be a list of paths")
+    window = cfg.get("session", {}).get("auto_compact_window")
+    if not _is_int(window) or (window != 0 and window < compat.MIN_COMPACT_WINDOW):
+        p.append(f"session.auto_compact_window must be 0 or an integer >= {compat.MIN_COMPACT_WINDOW}")
     if not isinstance(cfg.get("dispatch", {}).get("inject_context", True), bool):
         p.append("dispatch.inject_context must be true or false")
-    for key, on in (("git.commit_on_accept", cfg.get("git", {}).get("commit_on_accept")),
+    for key, on in (("session.claudeai_connectors", cfg.get("session", {}).get("claudeai_connectors")),
+                    ("git.commit_on_accept", cfg.get("git", {}).get("commit_on_accept")),
                     ("channel.enabled", cfg.get("channel", {}).get("enabled")),
                     ("channel.ask_owner_tool", cfg.get("channel", {}).get("ask_owner_tool")),
                     ("terminal.enabled", cfg.get("terminal", {}).get("enabled"))):

@@ -427,10 +427,15 @@ def test_up_command_sets_channel_env_for_that_process_only(cfg) -> None:  # type
     args, env = launcher.claude_command("claude.exe", cfg, {"PATH": "x"})
     assert args == ["claude.exe", "--agent", "orchestrator", "--dangerously-load-development-channels",
                     "server:harness"]
-    assert env == {"PATH": "x", "HARNESS_CHANNEL": "1"}
+    limits = {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "150000", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}  # [session]
+    assert env == {"PATH": "x", "HARNESS_CHANNEL": "1", **limits}
     assert dict(os.environ) == before and os.environ.get("HARNESS_CHANNEL") is None
     off = {**cfg, "channel": {**cfg["channel"], "enabled": False}}
-    assert launcher.claude_command("claude.exe", off) == (["claude.exe", "--agent", "orchestrator"], None)
+    assert launcher.claude_command("claude.exe", off, {}) == (["claude.exe", "--agent", "orchestrator"], limits)
+    mine = {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000", "ENABLE_CLAUDEAI_MCP_SERVERS": "true"}
+    assert launcher.claude_command("claude.exe", off, mine)[1] == mine  # set in the shell by the owner: kept
+    plain = {**off, "session": {"auto_compact_window": 0, "claudeai_connectors": True}}
+    assert launcher.claude_command("claude.exe", plain, {"PATH": "x"})[1] == {"PATH": "x"}
 
 
 def _settings(project: Path) -> dict[str, Any]:
