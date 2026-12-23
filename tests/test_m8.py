@@ -381,6 +381,12 @@ def test_writer_check_command_is_rewritten(cfg, tool: str, agent: str) -> None: 
     shell_payload("python -m pytest -q\nrm -rf x"),  # two commands
     shell_payload("harness trim -n 60 -- python -m pytest"),  # already trimmed
     {**shell_payload("python -m pytest -q"), "tool_name": "Read"},
+    shell_payload("harness check T-001", agent_type="reviewer"),
+    shell_payload("harness check T-001", agent_type=None, agent_id=None),
+    shell_payload("harness check T-001 --fresh"),  # only the exact command
+    shell_payload("harness check T-001; rm -rf x"),
+    shell_payload("harness check T-001\nrm -rf x"),
+    shell_payload("harness plan approve P-1"),
 ])
 def test_other_commands_are_untouched(cfg, payload: dict[str, Any]) -> None:  # type: ignore[no-untyped-def]
     assert trim_check.evaluate(cfg, payload) is None
@@ -462,14 +468,17 @@ def test_workers_and_reviewer_list_lsp() -> None:
     assert "LSP" not in doctor.parse_frontmatter(config.template_text("agents/planner.md"))["tools"]  # type: ignore[index]
 
 
-def test_orchestrator_dispatch_rules_follow_architecture_8_3() -> None:
+def test_orchestrator_uses_the_returned_prompt() -> None:
+    """The rules of ARCHITECTURE 8.3 are in the worker templates and the brief; the orchestrator copies neither."""
     orch = config.template_text("agents/orchestrator.md")
-    rules = orch[orch.index("## Rules"):]
-    assert ("- Start from the Context section. Do not open docs/ beyond it. Read other files only\n"
-            "  when the task needs them; use the repo map instead of listing directories.") in rules
-    assert "Write no `## Context` section" in orch
-    fmt = orch[orch.index("## Dispatch prompt format"):]
-    assert fmt.index("## Task card") < fmt.index("## Previous attempt") < fmt.index("## Interrupted run") < fmt.index("## Rules")
+    fmt = orch[orch.index("## Dispatch prompt"):]
+    assert "Use the returned `prompt` as it is" in fmt and "Do not add the card" in fmt
+    for name in ("implementer", "tester", "reviewer"):
+        assert "`get_task_context(TASK_ID)` first" in config.template_text(f"agents/{name}.md"), name
+    for name in ("implementer", "tester"):
+        text = config.template_text(f"agents/{name}.md")
+        assert "Do not open docs/ beyond it." in text and "`harness check <TASK_ID>`" in text, name
+    assert "do not run those commands again" in config.template_text("agents/reviewer.md")
 
 
 def test_planner_rule_3_and_writer_roles() -> None:

@@ -389,7 +389,8 @@ GOOD_REPORT = ("<!-- T-001 attempt 1 · implementer · sonnet/medium -->\n## Res
     ("## Result: done\n## Changes\nx\n## Open issues\n", False, "missing section(s): ## Acceptance criteria"),
     ("## Results\n## Changes\n## Acceptance criteria\n## Open issues\n", False, "missing section(s): ## Result"),
     (GOOD_REPORT + "word " * 350, True, ""),  # a little over the 300 the agents are told: accepted
-    (GOOD_REPORT + "word " * 450, False, "words, limit 450"),
+    (GOOD_REPORT + "word " * 450, True, "over reports.max_words = 450: accepted"),  # noted, no fix round for it
+    (GOOD_REPORT + "word " * 900, False, "words, limit 900"),
 ])
 def test_report_valid(tmp_path: Path, text: str | None, passed: bool, needle: str) -> None:
     if text is not None:

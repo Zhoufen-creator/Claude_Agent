@@ -148,7 +148,7 @@ def test_get_task_context(project: Path, cfg, conn) -> None:  # type: ignore[no-
     (project / "docs" / "SPEC.md").write_text("# Spec\n\n## 1. Counting\n\nCount words and lines.\n", encoding="utf-8")
     submit_and_approve(conn, project, cfg, make_plan(card("T-001", context=["docs/SPEC.md §1"])))
     out = service.get_task_context(conn, project, cfg, "T-001")
-    assert out["context"].startswith("## Context") and "Count words and lines." in out["context"]
+    assert "## Context" in out["context"] and "Count words and lines." in out["context"]
     assert service.get_task_context(conn, project, cfg, "T-404")["error"]["code"] == "unknown_task"
 
 
