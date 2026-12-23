@@ -78,6 +78,30 @@ def _set(lines: list[str], table: str, key: str, value: Any) -> None:
     raise KeyError(f"{table}.{key}" if table else key)
 
 
+def set_value(text: str, path: str, value: Any) -> str:
+    """The TOML text with `table.key` set to `value`: its line is rewritten in place (comments stay), or added to its
+    table when the file does not have it yet. Raises ValueError when the result would change anything else."""
+    table, _, key = path.rpartition(".")
+    lines = text.splitlines()
+    try:
+        _set(lines, table, key, value)
+    except KeyError:
+        secs = _sections(lines)
+        if table in secs:
+            lines.insert(secs[table] + 1, f"{key} = {_dump(value)}")
+        else:
+            lines += ["", f"[{table}]", f"{key} = {_dump(value)}"]
+    new = "\n".join(lines) + "\n"
+    want = tomllib.loads(text)
+    at = want
+    for part in table.split(".") if table else []:
+        at = at.setdefault(part, {})
+    at[key] = value
+    if tomllib.loads(new) != want:  # TOMLDecodeError is a ValueError too
+        raise ValueError(f"{path} is written in a form this cannot change safely")
+    return new
+
+
 def rebase(user_text: str, template_text: str | None = None) -> tuple[str, list[str], list[str]]:
     """Return (new text, kept "table.key" overrides, dropped "table.key" keys).
 
