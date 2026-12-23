@@ -126,6 +126,13 @@ def validate(cfg: Config) -> list[str]:
             p.append(f"budget.{k} must be a percentage 0-100")
     for key, value, minimum in (
         ("reports.max_words", cfg.get("reports", {}).get("max_words"), 1),
+        ("reports.hard_max_words", cfg.get("reports", {}).get("hard_max_words"), 1),
+        ("checks.reuse_max_age_s", cfg.get("checks", {}).get("reuse_max_age_s"), 0),
+        ("checks.lock_wait_s", cfg.get("checks", {}).get("lock_wait_s"), 0),
+        ("plan.shared_warn_tasks", cfg.get("plan", {}).get("shared_warn_tasks"), 1),
+        ("plan.advice_max_items", cfg.get("plan", {}).get("advice_max_items"), 1),
+        ("git.timeout_s", cfg.get("git", {}).get("timeout_s"), 1),
+        ("git.list_max", cfg.get("git", {}).get("list_max"), 0),
         ("jev.retries", cfg.get("jev", {}).get("retries"), 0),
         ("jev.min_text_chars", cfg.get("jev", {}).get("min_text_chars"), 1),
         ("recording.db_busy_timeout_ms", cfg.get("recording", {}).get("db_busy_timeout_ms"), 1),
@@ -160,9 +167,19 @@ def validate(cfg: Config) -> list[str]:
     pr = cfg.get("jev", {}).get("pair_related_min")
     if not isinstance(pr, (int, float)) or isinstance(pr, bool) or not 0 <= pr <= 1:
         p.append("jev.pair_related_min must be a number from 0 to 1")
+    share = pl.get("chain_warn_share")
+    if not isinstance(share, (int, float)) or isinstance(share, bool) or not 0 <= share <= 1:
+        p.append("plan.chain_warn_share must be a number from 0 to 1")
+    poll = c.get("lock_poll_s")
+    if not isinstance(poll, (int, float)) or isinstance(poll, bool) or poll <= 0:
+        p.append("checks.lock_poll_s must be a number > 0")
+    ex = cfg.get("git", {}).get("exclude")
+    if not isinstance(ex, list) or not all(isinstance(x, str) for x in ex):
+        p.append("git.exclude must be a list of paths")
     if not isinstance(cfg.get("dispatch", {}).get("inject_context", True), bool):
         p.append("dispatch.inject_context must be true or false")
-    for key, on in (("channel.enabled", cfg.get("channel", {}).get("enabled")),
+    for key, on in (("git.commit_on_accept", cfg.get("git", {}).get("commit_on_accept")),
+                    ("channel.enabled", cfg.get("channel", {}).get("enabled")),
                     ("channel.ask_owner_tool", cfg.get("channel", {}).get("ask_owner_tool")),
                     ("terminal.enabled", cfg.get("terminal", {}).get("enabled"))):
         if not isinstance(on, bool):

@@ -348,6 +348,36 @@ def cmd_trim(args: argparse.Namespace) -> int:
     return proc.returncode
 
 
+def cmd_check(args: argparse.Namespace) -> int:
+    """Run a task card's checks as the subagent-stop hook will. A pass is kept, so the hook (and a reviewer) does not
+    run the check again while no file changes."""
+    from . import checks, db, status
+    from . import plan as planmod
+
+    root = _root(args)
+    cfg = config.load(root)
+    conn = db.connect(root, cfg)
+    try:
+        pid = planmod.current_plan_id(conn)
+        t = status.task(conn, pid, args.task_id) if pid else None
+        if t is None:
+            print(f"{args.task_id} is not a task of the current plan", file=sys.stderr)
+            return 2
+        cmds = list(json.loads(t["card_json"]).get("checks") or [])
+        if not cmds:
+            print(f"{args.task_id} has no checks on its card")
+            return 0
+        results = checks.run_task_checks(root, cfg, cmds, conn, fresh=args.fresh)
+    finally:
+        conn.close()
+    for r in results:
+        how = "no file changed since it passed" if r.details.get("reused") else f"{r.duration_s:.0f} s"
+        print(f"{'PASS' if r.passed else 'FAIL'} {r.name} ({how})")
+        if not r.passed:
+            print(checks.tail(r.output, cfg["checks"]["worker_output_lines"]))
+    return 0 if all(r.passed for r in results) else 1
+
+
 def cmd_statusline(args: argparse.Namespace) -> int:
     from .statusline import main
 
@@ -474,6 +504,11 @@ def build_parser() -> argparse.ArgumentParser:
     tr.add_argument("-n", "--lines", type=int, required=True, help="lines to keep (checks.worker_output_lines)")
     tr.add_argument("command", nargs=argparse.REMAINDER, help="-- <command> [args...]")
     tr.set_defaults(fn=cmd_trim)
+
+    ck = sub.add_parser("check", help="run a task card's checks; a pass counts for the harness until a file changes")
+    ck.add_argument("task_id")
+    ck.add_argument("--fresh", action="store_true", help="run them even if they passed on the same files")
+    ck.set_defaults(fn=cmd_check)
 
     sub.add_parser("statusline", help="status line command").set_defaults(fn=cmd_statusline)
     sub.add_parser("mcp", help="run the MCP server on stdio").set_defaults(fn=cmd_mcp)

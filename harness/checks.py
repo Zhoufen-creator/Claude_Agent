@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import db
 from . import platform as plat
 
 SHELL_OPERATORS = (";", "&&", "||", "|", ">", "<", "`", "$(", "&")
@@ -146,12 +149,16 @@ def missing_sections(body: str) -> list[str]:
 
 
 def report_valid(root: Path, cfg: dict[str, Any], task_id: str, attempt: int) -> CheckResult:
-    """Saved report is non-empty, has the four sections and at most reports.max_words words (ARCHITECTURE §7.4)."""
+    """Saved report is non-empty and has the four sections (ARCHITECTURE §7.4). A report over reports.max_words is
+    accepted with a note; only one over reports.hard_max_words is sent back: a fix round for a few words too many
+    costs more than reading them."""
     p = report_path(root, task_id, attempt)
     rel = plat.to_posix_rel(p, root)
     max_words = int(cfg["reports"]["max_words"])
+    hard_max = max(max_words, int(cfg["reports"]["hard_max_words"]))
     body = _report_body(p.read_text(encoding="utf-8", errors="replace")) if p.is_file() else ""
     problems = []
+    note = ""
     if not body:
         problems.append("your final reply was empty")
     else:
@@ -159,25 +166,85 @@ def report_valid(root: Path, cfg: dict[str, Any], task_id: str, attempt: int) ->
         if missing:
             problems.append("missing section(s): " + ", ".join(f"## {s}" for s in missing))
         words = len(body.split())
-        if words > max_words:
-            problems.append(f"{words} words, limit {max_words} (no test logs or diffs)")
+        if words > hard_max:
+            problems.append(f"{words} words, limit {hard_max} (no test logs or diffs)")
+        elif words > max_words:
+            note = f"{words} words, over reports.max_words = {max_words}: accepted"
     if not problems:
-        return CheckResult("report_valid", True, "passed", "")
+        return CheckResult("report_valid", True, "passed", note)
     return CheckResult("report_valid", False, "failed",
                        f"report invalid ({'; '.join(problems)}). Finish with a corrected final reply: it is your "
                        f"report, saved as {rel}. Use exactly these sections, at most {max_words} words:\n"
                        + REPORT_FORMAT)
 
 
-def run_task_checks(root: Path, cfg: dict[str, Any], commands: list[str]) -> list[CheckResult]:
-    """Task checks, each with checks.timeout_s, all within checks.total_timeout_s."""
+STATE_DIR = ".harness/"
+LOCK_REL = ".harness/checks.lock"
+
+
+def tree_fingerprint(root: Path) -> str | None:
+    """The state of the project's files: path, size and modification time of every file git tracks or would track.
+    None without git: then no result is ever reused. Ignored files (dependencies, build output) do not count."""
+    try:
+        out = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=root,
+                             capture_output=True, stdin=subprocess.DEVNULL, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    h = hashlib.sha256()
+    for rel in sorted({f for f in out.decode("utf-8", errors="replace").split("\0") if f}):
+        if rel.startswith(STATE_DIR):
+            continue
+        try:
+            st = (root / rel).stat()
+            state = f"{st.st_size}:{st.st_mtime_ns}"
+        except OSError:
+            state = "missing"
+        h.update(f"{rel}\0{state}\0".encode())
+    return h.hexdigest()
+
+
+def _reused(conn: sqlite3.Connection, cfg: dict[str, Any], cmd: str, fingerprint: str) -> CheckResult | None:
+    """A pass of the same command on the same files, not older than checks.reuse_max_age_s."""
+    row = db.one(conn, "SELECT * FROM check_results WHERE command=? AND fingerprint=?", (cmd, fingerprint))
+    age = db.age_s(row["ts"]) if row else None
+    if row is None or age is None or age > cfg["checks"]["reuse_max_age_s"]:
+        return None
+    return CheckResult(cmd, True, "passed", "no file changed since this check passed: result reused", 0.0,
+                       {"reused": True, "passed_at": row["ts"]})
+
+
+def _run_one(root: Path, cfg: dict[str, Any], cmd: str, deadline: float, conn: sqlite3.Connection | None,
+             fresh: bool) -> CheckResult:
+    c = cfg["checks"]
+    before = tree_fingerprint(root) if conn is not None and c["reuse_max_age_s"] > 0 else None
+    if conn is not None and before and not fresh and is_allowed(cmd, c["allowlist"]):
+        hit = _reused(conn, cfg, cmd, before)
+        if hit is not None:
+            return hit
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return CheckResult(cmd, False, "timeout", "not started: checks.total_timeout_s exhausted")
+    r = run_command(cmd, root, min(c["timeout_s"], remaining), c["allowlist"], c["feedback_lines"])
+    # stored only when no file changed while it ran (another writer, or the check itself): else the pass is not
+    # about one known state
+    if conn is not None and r.passed and before and tree_fingerprint(root) == before:
+        with db.tx(conn):
+            conn.execute("INSERT OR REPLACE INTO check_results(command, fingerprint, duration_s, ts) VALUES (?,?,?,?)",
+                         (cmd, before, round(r.duration_s, 2), db.now()))
+    return r
+
+
+def run_task_checks(root: Path, cfg: dict[str, Any], commands: list[str], conn: sqlite3.Connection | None = None,
+                    fresh: bool = False) -> list[CheckResult]:
+    """Task checks, each with checks.timeout_s, all (waiting included) within checks.total_timeout_s.
+
+    One set of checks runs at a time per project: parallel writers share the working tree, and two test runs at once
+    collide on coverage and build directories. With `conn`, a check that already passed on exactly these files is not
+    run again (`fresh=True` runs it anyway): the worker runs its checks before it hands in, and the stop hook would
+    repeat them."""
+    if not commands:
+        return []
     c = cfg["checks"]
     deadline = time.monotonic() + c["total_timeout_s"]
-    results = []
-    for cmd in commands:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            results.append(CheckResult(cmd, False, "timeout", "not started: checks.total_timeout_s exhausted"))
-            continue
-        results.append(run_command(cmd, root, min(c["timeout_s"], remaining), c["allowlist"], c["feedback_lines"]))
-    return results
+    with plat.file_lock(root / LOCK_REL, c["lock_wait_s"], c["lock_poll_s"]):  # not held in time: run anyway
+        return [_run_one(root, cfg, cmd, deadline, conn, fresh) for cmd in commands]

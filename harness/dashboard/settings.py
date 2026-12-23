@@ -35,7 +35,7 @@ GROUPS: list[dict[str, Any]] = [
         {"path": "routing.max_attempts", "label": "Attempts per task", "kind": "int", "min": 1},
         {"path": "routing.max_effort", "label": "Highest effort", "kind": "choice", "options": list(config.EFFORTS)},
         {"path": "reports.max_words", "label": "Longest report (words)", "kind": "int", "min": 1,
-         "help": "Agents are told 300. A higher limit keeps slightly longer reports from being sent back."}]},
+         "help": "Agents are told 300. A longer report is accepted with a note; a much longer one is sent back."}]},
     {"title": "Checks", "fields": [
         {"path": "checks.max_fix_rounds", "label": "Times a failed check is sent back", "kind": "int", "min": 0},
         {"path": "checks.timeout_s", "label": "Time limit per check (seconds)", "kind": "int", "min": 1},

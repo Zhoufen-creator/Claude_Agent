@@ -8,10 +8,14 @@ import os
 import re
 import shutil
 import sys
-from collections.abc import Iterable
+import time
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+from . import compat
 
 IS_WINDOWS = os.name == "nt"
 
@@ -108,7 +112,7 @@ def iter_protected_files(root: Path, patterns: list[str], exclude: list[str]) ->
 
 def snapshot_protected(root: Path, patterns: list[str], exclude: list[str]) -> dict[str, str]:
     snap: dict[str, str] = {}
-    for rel in iter_protected_files(root, patterns, exclude):
+    for rel in iter_protected_files(root, patterns, [*exclude, *compat.CLAUDE_CODE_STATE_FILES]):
         try:
             snap[rel] = hashlib.sha256((root / rel).read_bytes()).hexdigest()
         except OSError:
@@ -126,6 +130,54 @@ def diff_snapshots(before: dict[str, str], after: dict[str, str]) -> list[str]:
         elif before[k] != after[k]:
             changes.append(f"modified {k}")
     return changes
+
+
+def _try_lock(fd: int) -> bool:
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def _unlock(fd: int) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+@contextmanager
+def file_lock(path: Path, wait_s: float, poll_s: float) -> Iterator[bool]:
+    """A lock between processes. Yields True when it is held, False when `wait_s` passed without getting it: the
+    caller decides whether to go on without it. The system releases it when the holder dies."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT)
+    held = False
+    try:
+        end = time.monotonic() + max(0.0, wait_s)
+        while not (held := _try_lock(fd)) and time.monotonic() < end:
+            time.sleep(poll_s)
+        yield held
+    finally:
+        try:
+            if held:
+                _unlock(fd)
+        finally:
+            os.close(fd)
 
 
 def subagent_transcript(payload: dict[str, Any]) -> Path | None:

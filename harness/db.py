@@ -14,7 +14,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = "4"  # 2: plans.decided_via (D-125); 3: owner_messages (D-126); 4: pair_relations (D-128)
+# 2: plans.decided_via (D-125); 3: owner_messages (D-126); 4: pair_relations (D-128); 5: check_results
+SCHEMA_VERSION = "5"
 
 # Deviations from ARCHITECTURE §9 (reported in reports/M1-report.md):
 #  runs.protected_snapshot  - hashes of protected files at dispatch, used by docs_unchanged
@@ -122,6 +123,12 @@ CREATE TABLE IF NOT EXISTS pair_relations (
   score REAL,
   ts TEXT NOT NULL,
   PRIMARY KEY (plan_id, task_a, task_b)
+);
+CREATE TABLE IF NOT EXISTS check_results (
+  command TEXT PRIMARY KEY,          -- the last pass of each check command; one working tree, so one row is enough
+  fingerprint TEXT NOT NULL,         -- state of the project's files when it passed (checks.tree_fingerprint)
+  duration_s REAL,
+  ts TEXT NOT NULL
 );
 """
 

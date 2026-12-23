@@ -69,6 +69,9 @@ Explore = { model = "haiku", effort = "low" }
 [plan]
 require_owner_approval = true         # D-115; no MCP tool can approve
 dashboard_approval = true             # D-125; approval page on the dashboard (owner PIN login)
+shared_warn_tasks = 3                 # submit_plan advises when more tasks than this write the same file or run the same check
+chain_warn_share = 0.5                # ... and when the longest dependency chain holds more than this share of the open tasks
+advice_max_items = 5                  # files or commands named per piece of advice
 pin_min_chars = 6
 pin_max_failures = 5                  # wrong PINs in a row before dashboard login locks
 pin_lockout_s = 600
@@ -110,6 +113,9 @@ allowlist = ["pytest", "uv run pytest", "python -m pytest", "ruff check", "ruff 
 timeout_s = 300
 total_timeout_s = 840                 # must stay below the subagent-stop hook timeout (900 s)
 max_fix_rounds = 2
+reuse_max_age_s = 1800                # a check that passed on exactly the same files within this time is not run again; 0 = always run
+lock_wait_s = 300                     # one set of checks at a time per project: how long the next one waits for its turn
+lock_poll_s = 0.5
 review_reminders = 1                  # a reviewer that stops with no recorded verdict is sent back this many times
 feedback_lines = 60
 worker_output_lines = 60              # D-129: a worker's own check runs keep only the last N lines (`harness trim`)
@@ -121,6 +127,12 @@ repomap_max_lines = 300               # .harness/repomap.md is cut to this many 
 inject_context = false                # true: the guard adds ## Context to the Agent prompt (updatedInput). Auto mode
                                       # refuses a call a hook changed after its review, so by default workers fetch it
                                       # with get_task_context instead
+
+[git]
+commit_on_accept = true               # decide_task(accept) commits the task's own files as "T-xxx: title"
+exclude = ["**/CLAUDE.md", "**/AGENTS.md"]  # never in such a commit, like the protected paths
+timeout_s = 120                       # git and its commit hooks
+list_max = 10                         # changed files outside the card named in the answer
 
 [summary]                             # D-128: owner-facing card summaries on the dashboard (ARCHITECTURE §10.7)
 enabled = true
@@ -143,8 +155,9 @@ max_wait_s = 10                       # a rate limit that clears within this is 
                                       # needs per card); during a longer one the local model writes the summaries
 
 [reports]
-max_words = 450                       # D-011; final reply = report. The agents are told 300: the gap keeps a report
-                                      # that runs a little over from costing another subagent turn
+max_words = 450                       # D-011; final reply = report. The agents are told 300; a report over max_words is
+                                      # accepted with a note
+hard_max_words = 900                  # above this it is sent back: that costs another subagent turn
 
 [dashboard]
 host = "127.0.0.1"

@@ -88,7 +88,7 @@ def handle(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: d
     results.append(docs)
     results.append(checks.report_valid(root, cfg, run["task_id"], run["attempt"]))
     if docs.passed:
-        results.extend(checks.run_task_checks(root, cfg, list(card.get("checks", []))))
+        results.extend(checks.run_task_checks(root, cfg, list(card.get("checks", [])), conn))
     failed = [r for r in results if not r.passed]
 
     with db.tx(conn):
