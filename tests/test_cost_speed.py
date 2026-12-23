@@ -440,6 +440,56 @@ def test_plan_advice(project: Path, cfg, conn) -> None:  # type: ignore[no-untyp
     assert planmod.advice(make_plan(*chained), cfg, set(ids[:4])) == []  # finished tasks do not count
 
 
+# ---------------------------------------------------------------- a refused plan is a draft
+
+
+def test_only_the_fixes_of_a_refused_plan_are_sent(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
+    bad = make_plan(card("T-001"), card("T-002", checks=["rm -rf x"]), card("T-003", context=["docs/NONE.md §1"]))
+    bad["owner_notes"] = "look at T-003"
+    first = service.submit_plan(conn, project, cfg, bad)["error"]
+    assert first["code"] == "invalid_plan" and f"draft={first['draft']}" in first["message"]
+    second = service.submit_plan(conn, project, cfg, changes={"upsert": [card("T-002")]}, draft=first["draft"])["error"]
+    assert len(second["details"]) == 1 and second["draft"] != first["draft"]
+    wrong = service.submit_plan(conn, project, cfg, changes={"upsert": [{"title": "no id"}]}, draft=second["draft"])["error"]
+    assert wrong["code"] == "invalid_changes" and wrong["draft"] == second["draft"]  # nothing lost
+    stale = service.submit_plan(conn, project, cfg, changes={"upsert": [card("T-003")]}, draft=first["draft"])["error"]
+    assert stale["code"] == "unknown_draft"
+    out = service.submit_plan(conn, project, cfg, changes={"upsert": [card("T-003")]}, draft=second["draft"])
+    assert (out["status"], out["revision"], out["task_count"]) == ("proposed", 1, 3)
+    stored = json.loads(db.one(conn, "SELECT plan_json FROM plans")["plan_json"])  # type: ignore[index]
+    assert [t["id"] for t in stored["tasks"]] == ["T-001", "T-002", "T-003"] and stored["owner_notes"] == "look at T-003"
+    assert db.rows(conn, "SELECT id FROM plan_drafts") == []
+
+
+def test_draft_of_refused_changes_and_misuse(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
+    submit_and_approve(conn, project, cfg, make_plan(card("T-001")))
+    e = service.submit_plan(conn, project, cfg, changes={"upsert": [card("T-002", checks=["rm -rf x"])]})["error"]
+    assert service.submit_plan(conn, project, cfg, draft=e["draft"], plan_obj=make_plan(card("T-001")))["error"]["code"] == "invalid_request"
+    out = service.submit_plan(conn, project, cfg, changes={"upsert": [card("T-002")]}, draft=e["draft"])
+    assert out["revision"] == 2 and out["task_count"] == 2
+    e = service.submit_plan(conn, project, cfg, changes={"upsert": [card("T-003", checks=["rm -rf x"])]})["error"]
+    assert "error" not in service.submit_plan(conn, project, cfg, changes={"upsert": [card("T-004")]})  # the plan moved on
+    late = service.submit_plan(conn, project, cfg, changes={"upsert": [card("T-003")]}, draft=e["draft"])["error"]
+    assert late["code"] == "unknown_draft"
+    twice = service.submit_plan(conn, project, cfg, make_plan(card("T-001"), card("T-001")))["error"]
+    assert "draft" not in twice  # cannot be fixed card by card
+
+
+@pytest.mark.parametrize("entry,inlined", [
+    ("docs/SPEC.md D-018", ["Eighteen."]), ("docs/SPEC.md#D-018", ["Eighteen."]), ("docs/SPEC.md §3.3, §3.4", ["Three three.", "Three four."]),
+    ("docs/SPEC.md §3.3 and D-018", ["Three three.", "Eighteen."]),
+])
+def test_looser_doc_references(project: Path, cfg, conn, entry: str, inlined: list[str]) -> None:  # type: ignore[no-untyped-def]
+    write(project, "docs/SPEC.md", "# Spec\n\n## 3.3 A\n\nThree three.\n\n## 3.4 B\n\nThree four.\n\n"
+                                   "## D-0189 Other\n\nWrong.\n\n## D-018 Reports — Accepted\n\nEighteen.\n")
+    submit_and_approve(conn, project, cfg, make_plan(card("T-001", context=[entry])))
+    text = service.get_task_context(conn, project, cfg, "T-001")["context"]
+    assert all(x in text for x in inlined) and "Wrong." not in text and "Not found" not in text
+    out = planmod.submit(conn, project, cfg, make_plan(card("T-001", context=[entry.replace("D-018", "D-999").replace("§3.4", "§9")]),
+                                                       card("T-002")))
+    assert "no heading matches" in out["error"]["details"][0]["problem"]
+
+
 # ---------------------------------------------------------------- config
 
 

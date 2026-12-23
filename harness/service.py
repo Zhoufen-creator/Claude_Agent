@@ -38,10 +38,15 @@ def _approved_plan(conn: sqlite3.Connection) -> tuple[str | None, dict[str, Any]
 
 
 def submit_plan(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_obj: Any = None,
-                new_plan: bool = False, changes: Any = None) -> dict[str, Any]:
-    """A full plan, or `changes` against the latest revision of the open plan (never both)."""
+                new_plan: bool = False, changes: Any = None, draft: Any = None) -> dict[str, Any]:
+    """A full plan, or `changes` against the latest revision of the open plan or against a refused submission
+    (`draft`); never both."""
     if (plan_obj is None) == (changes is None):
         return err("invalid_request", "send either plan (a full plan) or changes (what changes in the open plan)")
+    if draft is not None:
+        if changes is None:
+            return err("invalid_request", "draft goes with changes: send only what you fix in the refused submission")
+        return planmod.submit_draft(conn, root, cfg, draft, changes)
     if changes is not None:
         if new_plan:
             return err("invalid_request", "changes revise the open plan; new_plan=true needs a full plan")

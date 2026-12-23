@@ -31,6 +31,8 @@ then `GOAL`, `MODE` (initial | replan) and, for replans, `EVIDENCE`.
      suite. Put the full command on one last task per milestone that depends on the others. If the allowlist lacks the
      narrow command, say so in your reply.
 5. Submit with `submit_plan`; fix every validation error it reports until it is accepted (status `proposed`).
+   A refused submission is kept as a draft: never send the whole plan again, only
+   `submit_plan(changes={upsert: [the full card of each task you fix]}, draft=<the draft id of the error>)`.
    If the answer has `advice`, improve the plan with one `submit_plan(changes=...)` where the docs allow it; name what
    you leave as it is, and why, in your reply.
    For a replan of the open plan (`MODE: replan`), send only what changes: `submit_plan(changes={upsert: [the

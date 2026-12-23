@@ -38,14 +38,16 @@ def build_server(root: Path, channel_on: bool = False, ask_owner_tool: bool = Fa
 
     @server.tool()
     def submit_plan(plan: dict[str, Any] | None = None, new_plan: bool = False,
-                    changes: dict[str, Any] | None = None) -> str:
+                    changes: dict[str, Any] | None = None, draft: int | None = None) -> str:
         """Submit a plan (object matching schemas/plan.schema.json) or, to revise the open plan, only `changes`:
         {upsert: [full cards of new or changed tasks], remove: [task ids], goal?, source_docs?, milestone?,
         owner_notes?}, applied to its latest revision. Send one of plan or changes. Returns plan_id/revision with
         status 'proposed', or an error (invalid_plan, invalid_changes) with one detail (path, problem, fix) per
-        problem. A full plan while the current plan still has open tasks becomes a new revision of it; new_plan=true
+        problem. The error names a draft: the refused submission is kept, so resend only the fixed cards, as
+        changes with that draft. A full plan while the current plan still has open tasks becomes a new revision of it; new_plan=true
         starts a separate plan and is refused (error plan_open) while the current plan still has open tasks."""
-        return _run(lambda conn, cfg: service.submit_plan(conn, root, cfg, plan, new_plan=new_plan, changes=changes))
+        return _run(lambda conn, cfg: service.submit_plan(conn, root, cfg, plan, new_plan=new_plan, changes=changes,
+                                                             draft=draft))
 
     @server.tool()
     def get_status(verbose: bool = False, ack: list[int] | None = None, task_ids: list[str] | None = None) -> str:

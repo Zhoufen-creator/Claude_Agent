@@ -327,6 +327,44 @@ def submit_changes(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], ch
     return out
 
 
+def _base_of(conn: sqlite3.Connection) -> str:
+    """The latest revision of the current plan, as text: a draft counts only while this stays the same."""
+    current = current_plan_id(conn)
+    rev = latest_revision(conn, current) if current else None
+    return f"{current} r{rev['revision']}" if rev else ""
+
+
+def _keep_draft(conn: sqlite3.Connection, plan_obj: Any, new_plan: bool) -> int | None:
+    """Store a refused plan; None when its tasks are too malformed to be changed one by one."""
+    tasks = plan_obj.get("tasks") if isinstance(plan_obj, dict) else None
+    if not isinstance(tasks, list) or not all(isinstance(t, dict) and isinstance(t.get("id"), str) for t in tasks):
+        return None
+    if len({t["id"] for t in tasks}) != len(tasks):
+        return None
+    with db.tx(conn):
+        conn.execute("DELETE FROM plan_drafts")  # one planner works at a time: only the latest counts
+        cur = conn.execute("INSERT INTO plan_drafts(base, new_plan, plan_json, ts) VALUES (?,?,?,?)",
+                           (_base_of(conn), int(new_plan), json.dumps(plan_obj), db.now()))
+    return cur.lastrowid
+
+
+def submit_draft(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], draft: Any, changes: Any) -> dict[str, Any]:
+    """A refused submission again, with only the fixes sent."""
+    row = db.one(conn, "SELECT * FROM plan_drafts WHERE id = ?", (draft,)) if isinstance(draft, int) else None
+    if row is None or row["base"] != _base_of(conn):
+        return {"error": {"code": "unknown_draft", "message": f"draft {draft!r} is not the latest refused submission",
+                          "details": [_problem("draft", "replaced, already accepted, or the plan changed since",
+                                               "use the draft id of the last error, or send the plan or changes again")]}}
+    base = json.loads(row["plan_json"])
+    plan_obj, problems = apply_changes(base, changes)
+    if problems or plan_obj is None:
+        return {"error": {"code": "invalid_changes", "message": f"{len(problems)} problem(s); fix each and resubmit",
+                          "details": problems, "draft": draft}}
+    if "owner_notes" in base:
+        plan_obj.setdefault("owner_notes", base["owner_notes"])
+    return submit(conn, root, cfg, plan_obj, new_plan=bool(row["new_plan"]))
+
+
 def submit(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_obj: Any, new_plan: bool = False) -> dict[str, Any]:
     current = current_plan_id(conn)
     if new_plan and current and plan_open(conn, current):
@@ -354,9 +392,13 @@ def submit(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_obj: 
             elif _card_key(new_cards[tid]) != _card_key(card):
                 problems.append(_problem("plan.tasks", f"{tid} is done and its card cannot change", f"restore {tid}'s card"))
     if problems:
-        return {"error": {"code": "invalid_plan", "message": f"{len(problems)} problem(s); fix each and resubmit",
-                          "details": problems}}
+        draft = _keep_draft(conn, plan_obj, new_plan)
+        how = (f"; the rest is kept: send only the fixes with submit_plan(changes={{...}}, draft={draft})" if draft
+               else " and resubmit")
+        return {"error": {"code": "invalid_plan", "message": f"{len(problems)} problem(s); fix each{how}",
+                          "details": problems, **({"draft": draft} if draft else {})}}
     with db.tx(conn):
+        conn.execute("DELETE FROM plan_drafts")
         if plan_id is None:
             plan_id = new_plan_id(conn)
             revision = 1
