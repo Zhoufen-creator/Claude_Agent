@@ -26,13 +26,15 @@ CASES = [
     ("r3 small haiku -> medium", sig(c=0.45), 1, {}, "ok", "haiku", "medium", False),
     ("r2 boundary haiku_below -> sonnet", sig(c=0.6), 1, {}, "ok", "sonnet", "medium", False),
     ("r3 sonnet high effort", sig(c=1.6), 1, {}, "ok", "sonnet", "high", False),
-    ("r2 opus", sig(c=2.5), 1, {}, "ok", "opus", "high", True),  # r6: c >= 2.0 -> review
-    ("r4 medium risk -> review", sig(c=0.1, risk=0.8), 1, {}, "ok", "haiku", "low", True),
+    ("r2 opus", sig(c=2.5), 1, {}, "ok", "opus", "high", True),  # r6: c >= 2.4 -> review
+    ("r4 medium risk -> review", sig(c=0.1, risk=1.0), 1, {}, "ok", "haiku", "low", True),
+    ("r4 risk below the review threshold", sig(c=0.1, risk=0.9), 1, {}, "ok", "haiku", "low", False),
     ("r4 high risk -> sonnet/high + review", sig(c=0.1, risk=1.6), 1, {}, "ok", "sonnet", "high", True),
     ("r5 confidence < 0.5 -> tier+1", sig(c=0.1, conf=0.4), 1, {}, "ok", "sonnet", "low", False),
     ("r5 confidence 0.5-0.7 -> effort+1", sig(c=0.1, conf=0.6), 1, {}, "ok", "haiku", "medium", False),
     ("r5 well_specified < 0.7 -> effort+1", sig(c=0.1, ws=0.5), 1, {}, "ok", "haiku", "medium", False),
-    ("r6 complexity review", sig(c=2.1), 1, {}, "ok", "sonnet", "high", True),
+    ("r6 complexity review", sig(c=2.4), 1, {}, "ok", "opus", "high", True),
+    ("r6 complexity below the review threshold", sig(c=2.3), 1, {}, "ok", "sonnet", "high", False),
     ("r7 attempt 2 -> effort+1", sig(c=0.1), 2, {}, "ok", "haiku", "medium", False),
     ("r7 attempt 2 at max effort -> tier+1", sig(c=1.6), 2, {}, "ok", "opus", "high", False),
     ("r7 attempt 3 -> tier+1", sig(c=0.1), 3, {}, "ok", "sonnet", "low", False),
@@ -40,8 +42,8 @@ CASES = [
     ("r9 clamp max_effort", sig(c=2.5, conf=0.6, ws=0.5), 1, {}, "ok", "opus", "high", True),
     ("r9 tier clamp at opus", sig(c=2.5, conf=0.3), 3, {}, "ok", "opus", "high", True),
     ("r10 card review required", sig(c=0.1), 1, {"review": "required"}, "ok", "haiku", "low", True),
-    ("r10 skip disables complexity review", sig(c=2.1), 1, {"review": "skip"}, "ok", "sonnet", "high", False),
-    ("r10 risk wins over skip", sig(c=0.1, risk=0.8), 1, {"review": "skip"}, "ok", "haiku", "low", True),
+    ("r10 skip disables complexity review", sig(c=2.5), 1, {"review": "skip"}, "ok", "opus", "high", False),
+    ("r10 risk wins over skip", sig(c=0.1, risk=1.0), 1, {"review": "skip"}, "ok", "haiku", "low", True),
 ]
 
 

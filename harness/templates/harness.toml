@@ -41,9 +41,9 @@ well_specified_refine_below = 0.3
 well_specified_bump_below = 0.7
 confidence_escalate_below = 0.5
 confidence_bump_below = 0.7
-risk_review_at_or_above = 0.75
+risk_review_at_or_above = 1.0         # cards with review = "required" are always reviewed
 risk_high_at_or_above = 1.5
-complexity_review_at_or_above = 2.0
+complexity_review_at_or_above = 2.4
 max_attempts = 3
 override_min_reason_chars = 10
 review_min_tier = "sonnet"
