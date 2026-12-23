@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import config, db
+from . import brief, config, db
 from . import platform as plat
 from .compat import MIN_CLAUDE_CODE_VERSION, MIN_CLAUDE_CODE_VERSION_CHANNEL
 from .platform import user_env_value
@@ -211,6 +211,10 @@ def run(root: Path, offline: bool = False) -> Report:
         if name in WORKERS and fm.get("model"):
             probs.append(f"{name}.md sets model (routing passes it per invocation)")
     probs += check_skill(root)
+    cannot = [n for n in WORKERS if (ad / f"{n}.md").exists() and not brief.can_fetch(root, n)]
+    if cannot:
+        r.add("WARN", "agents", f"{', '.join(n + '.md' for n in cannot)}: no {brief.TOOL} in tools, so every dispatch "
+                                "carries the whole task card; run `harness init --force` to update the agents")
     r.add("FAIL" if probs else "OK", "agents", "; ".join(probs) if probs else
           f"5 agent definitions valid; {SKILL} skill installed and preloaded by the planner")
 

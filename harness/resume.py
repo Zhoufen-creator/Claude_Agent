@@ -62,9 +62,11 @@ def reset_interrupted(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def prompt_notes(conn: sqlite3.Connection, plan_id: str, task_id: str, attempt: int) -> str | None:
-    """The note for the next work dispatch when the latest writer run of this attempt was interrupted."""
+    """The note for a work dispatch when the writer run before it, in this attempt, was interrupted. The open run (the
+    subagent asking for its brief) and dispatches that never started are not the run before it."""
     last = db.one(conn, "SELECT outcome FROM runs WHERE plan_id=? AND task_id=? AND role='work' AND attempt=?"
-                        " ORDER BY id DESC LIMIT 1", (plan_id, task_id, attempt))
+                        " AND ended_at IS NOT NULL AND outcome != ? ORDER BY id DESC LIMIT 1",
+                  (plan_id, task_id, attempt, NOT_STARTED))
     return PROMPT_NOTE if last and last["outcome"] == INTERRUPTED else None
 
 

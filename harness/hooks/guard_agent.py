@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from .. import batch, db, resume, status
+from .. import batch, brief, db, resume, status
 from .. import context as ctx
 from .. import plan as planmod
 from .. import platform as plat
@@ -75,11 +75,16 @@ def respond(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: 
         return None  # owner turned off prompt rewriting: auto mode refuses an `updatedInput` changed after approval
     prompt = ti.get("prompt") or ""
     try:
-        task_id, _role = parse_header(prompt)
+        task_id, role = parse_header(prompt)
         pid = planmod.current_plan_id(conn)
         t = status.task(conn, pid, task_id) if pid and task_id else None
         card = json.loads(t["card_json"]) if t else {}
-        ti["prompt"] = ctx.insert(prompt, ctx.section(root, cfg, card.get("context")))
+        if t and pid and role and brief.CARD_HEADING.lower() not in prompt.lower():
+            # a header-only prompt: give it the whole brief, and drop the line that says to fetch it
+            kept = "\n".join(line for line in prompt.splitlines() if brief.TOOL not in line).rstrip()
+            ti["prompt"] = kept + "\n\n" + brief.text(conn, root, cfg, pid, t, role)
+        else:
+            ti["prompt"] = ctx.insert(prompt, ctx.section(root, cfg, card.get("context")))
     except Exception as e:  # noqa: BLE001 — the dispatch is already recorded as allowed; send it without context
         db.add_alert(conn, "warn", "context_failed", f"Context section not added: {type(e).__name__}: {e}")
         return None

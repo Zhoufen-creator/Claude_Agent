@@ -308,6 +308,43 @@ def get_status(conn: sqlite3.Connection, cfg: dict[str, Any], verbose: bool = Fa
     }
 
 
+def orchestrator_view(conn: sqlite3.Connection, cfg: dict[str, Any], verbose: bool = False,
+                      task_ids: list[str] | None = None) -> dict[str, Any]:
+    """`get_status` for the orchestrator. It stays in the most expensive context of all, so finished tasks are ids
+    only, waiting tasks name what they wait for, and a review shows its verdict and what is not met. `task_ids`
+    returns those tasks in full; `verbose` adds the cards and routing signals of the tasks listed under `tasks`."""
+    full = get_status(conn, cfg, verbose)
+    if not full.get("plan"):
+        return full
+    asked = set(task_ids or [])
+    finished = {t["id"]: t["status"] for t in full["tasks"] if t["status"] in planmod.TERMINAL_TASK}
+    deps = {t["task_id"]: json.loads(t["card_json"]).get("depends_on") or [] for t in tasks(conn, full["plan"]["plan_id"])}
+    out_tasks, waiting = [], {}
+    for t in full["tasks"]:
+        if asked and t["id"] not in asked:
+            continue
+        if not asked and t["id"] in finished:
+            continue
+        if not asked and t["status"] == "pending":
+            waiting[t["id"]] = [d for d in deps[t["id"]] if finished.get(d) != "done"]
+            continue
+        item = {k: v for k, v in t.items() if v is not None}
+        rv = t["last_review"]
+        if rv and not asked:
+            item["last_review"] = {"verdict": rv["verdict"],
+                                   "not_met": [c for c in rv.get("criteria") or [] if not c.get("met")],
+                                   **({"notes": rv["notes"]} if rv.get("notes") else {})}
+        out_tasks.append(item)
+    out = {k: v for k, v in full.items() if v is not None and k != "ready"}
+    out["tasks"] = out_tasks
+    out["alerts"] = [a for a in full["alerts"] if a["level"] != "info" and a["task_id"] not in finished]
+    if not asked:
+        out["waiting"] = waiting
+        for st in planmod.TERMINAL_TASK:
+            out[st] = [tid for tid, s in finished.items() if s == st]
+    return out
+
+
 def owner_part(conn: sqlite3.Connection) -> dict[str, Any]:
     """D-126: messages the owner sent that the orchestrator has not acknowledged, and its unanswered questions."""
     return {"owner_messages": owner.unseen(conn), "open_questions": owner.open_questions(conn)}
@@ -345,7 +382,7 @@ def digest(conn: sqlite3.Connection, cfg: dict[str, Any], header: bool = True) -
     lines.extend(owner_lines(conn))
     for a in s["alerts"][:3]:
         lines.append(f"Alert [{a['level']}] {a['kind']}: {a['message']}")
-    lines.append("Protocol: get_status -> route_task -> Agent(subagent_type, model, effort exactly as routed, prompt "
-                 "starting 'TASK_ID: T-xxx' / 'ROLE: work|review') -> decide_task. Never edit docs. Ask the owner when "
+    lines.append("Protocol: get_ready_batch -> Agent for each entry of `dispatch`, exactly as given -> route_task(id, 'review') if "
+                 "review_required -> decide_task, whose next_batch is dispatched the same way. Never edit docs. Ask the owner when "
                  "a plan awaits approval, docs are ambiguous, or a usage limit is reached.")
     return "\n".join(lines)

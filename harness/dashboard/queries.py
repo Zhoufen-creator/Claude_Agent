@@ -274,7 +274,7 @@ COLUMN_OF = {st: key for key, _, sts, _ in COLUMNS for st in sts}
 JOB = {"implementer": "Coding", "tester": "Testing", "reviewer": "Review", "review": "Review", "planner": "Planning",
        "work": "Work"}
 DECISION = {"accept": "Task done", "retry": "Sent back for another try", "refine": "Sent back: the card needs more detail",
-            "abandon": "Task dropped"}
+            "abandon": "Task dropped", "recheck": "Checks run again"}
 
 
 def without_id(message: str, task_id: str | None) -> str:

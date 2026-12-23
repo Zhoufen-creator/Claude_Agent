@@ -13,7 +13,7 @@ from typing import Any
 from . import channel, config, db, service
 
 BASE_INSTRUCTIONS = ("Claude Code Harness: plan state, routing and evaluation live here. Use get_status to read "
-                     "state, route_task before every Agent dispatch, decide_task after results. Plans need owner "
+                     "state, get_ready_batch for the work to dispatch, decide_task after results. Plans need owner "
                      "approval (dashboard review page or harness plan approve), which no tool can do.")
 
 
@@ -31,7 +31,8 @@ def build_server(root: Path, channel_on: bool = False, ask_owner_tool: bool = Fa
         cfg = config.load(root)
         conn = db.connect(root, cfg)
         try:
-            return json.dumps(fn(conn, *args, cfg=cfg, **kwargs), default=str)
+            # compact, and Vietnamese text as it is: \uXXXX escapes cost several tokens per letter
+            return json.dumps(fn(conn, *args, cfg=cfg, **kwargs), default=str, ensure_ascii=False, separators=(",", ":"))
         finally:
             conn.close()
 
@@ -47,11 +48,12 @@ def build_server(root: Path, channel_on: bool = False, ask_owner_tool: bool = Fa
         return _run(lambda conn, cfg: service.submit_plan(conn, root, cfg, plan, new_plan=new_plan, changes=changes))
 
     @server.tool()
-    def get_status(verbose: bool = False, ack: list[int] | None = None) -> str:
-        """Current plan, approval state, task statuses, ready/running tasks, budget, alerts, owner_messages (sent
-        from the dashboard, not yet acknowledged) and open_questions. ack: ids of owner messages you received;
-        pass them before acting on a harness channel event. verbose=true adds task cards and routing signals."""
-        return _run(lambda conn, cfg: service.get_status(conn, cfg, verbose, ack))
+    def get_status(verbose: bool = False, ack: list[int] | None = None, task_ids: list[str] | None = None) -> str:
+        """Current plan, approval state, open tasks, budget, alerts, owner_messages (sent from the dashboard, not yet
+        acknowledged) and open_questions; done and abandoned tasks as ids, waiting tasks with what they wait for.
+        ack: ids of owner messages you received; pass them before acting on a harness channel event. task_ids: only
+        these tasks, in full. verbose=true adds cards and routing signals: use it with task_ids."""
+        return _run(lambda conn, cfg: service.get_status(conn, cfg, verbose, ack, task_ids))
 
     def ask_owner(kind: str, question: str, task_id: str | None = None, options: list[str] | None = None) -> str:
         """Put a question on the owner's dashboard inbox. kind: plan_questions | usage_limit | max_attempts |
@@ -64,30 +66,42 @@ def build_server(root: Path, channel_on: bool = False, ask_owner_tool: bool = Fa
 
     @server.tool()
     def route_task(task_id: str, role: str, override: dict[str, Any] | None = None) -> str:
-        """Decide model and effort for the next dispatch of a task. role: 'work' or 'review'. Optional override
+        """Decide model and effort for the next dispatch of a task. role: 'review' for a finished attempt; 'work' only
+        for an override or after a refused Agent call (get_ready_batch already routes ready tasks). Optional override
         {model, effort, reason} may only raise tier/effort and needs a concrete reason. Dispatch with the Agent tool
-        using exactly the returned subagent_type, model, effort and prompt_header."""
+        using exactly dispatch.subagent_type, model, effort and prompt."""
         return _run(lambda conn, cfg: service.route_task(conn, root, cfg, task_id, role, override))
 
     @server.tool()
     def get_ready_batch() -> str:
-        """Ready tasks that may run now, in parallel: `batch` (route and dispatch each one, in one message), `held`
-        with the reason (related to a running or chosen task, or no free slot), and `running`. Call it again when a
-        task finishes. Unclear pairs are checked once per plan (Jev, if enabled)."""
-        return _run(lambda conn, cfg: service.get_ready_batch(conn, cfg))
+        """Tasks that may start now, already routed: call Agent once per entry of `dispatch`, all in one message, with
+        exactly the values under `agent`. Also `held` tasks with the reason (related to a running or chosen task, or
+        no free slot), `running`, and `needs_refinement` with a hint. decide_task returns the same as `next_batch`."""
+        return _run(lambda conn, cfg: service.dispatch_batch(conn, root, cfg))
 
     @server.tool()
-    def decide_task(task_id: str, action: str, reason: str, notes: str | None = None) -> str:
-        """Record the orchestrator's decision for a task: accept | retry | refine | abandon, with a reason.
-        notes: guidance for the next attempt (retry only). accept requires passing checks and, when required,
-        a passing review."""
-        return _run(lambda conn, cfg: service.decide_task(conn, root, cfg, task_id, action, reason, notes))
+    def decide_task(task_id: str, action: str, reason: str, notes: str | None = None, files: list[str] | None = None,
+                    owner_confirmed: bool = False) -> str:
+        """Record the decision for a task, with a reason: accept | retry | recheck | refine | abandon.
+        accept: needs passing checks and, when required, a passing review; commits the changed files on the card
+        (files: more paths the report says it changed). retry: a new writer; notes: what it must do differently.
+        recheck: checks failed for a reason outside the work; runs them again without a new writer
+        (owner_confirmed=true only after the owner said a protected-file change is theirs).
+        The answer holds `next_batch`, the dispatches that may start now (see get_ready_batch)."""
+        return _run(lambda conn, cfg: service.decide_and_continue(conn, root, cfg, task_id, action, reason, notes, files,
+                                                                  owner_confirmed))
 
     @server.tool()
     def get_task_context(task_id: str) -> str:
-        """The `## Context` section for your task: the doc sections the card names, inlined, and the files to read
-        first. Call it once at the start when your prompt has no `## Context` section."""
-        return _run(lambda conn, cfg: service.get_task_context(conn, root, cfg, task_id))
+        """Your task: the card, the doc sections it names (inlined), the files to read first and notes from earlier
+        attempts; for a reviewer also the check results and the writer's report. Call it once, first."""
+        cfg = config.load(root)
+        conn = db.connect(root, cfg)
+        try:
+            out = service.get_task_context(conn, root, cfg, task_id)
+        finally:
+            conn.close()
+        return json.dumps(out) if "error" in out else str(out["context"])  # plain text: no escaped line breaks
 
     @server.tool()
     def submit_review(task_id: str, attempt: int, verdict: str, criteria: list[dict[str, Any]],
