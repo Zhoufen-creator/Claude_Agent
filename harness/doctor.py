@@ -304,13 +304,13 @@ def check_summary(r: Report, cfg: dict[str, Any], models: Callable[[dict[str, An
         return
     from .dashboard import summary
 
-    if s.get("provider") == "groq":
-        g = s["groq"]
-        if summary.groq_key(cfg):
-            r.add("OK", "card summaries", f"Groq {g['model']} ({g['api_key_env']} is set; not called here, to save quota); "
-                                          f"{s['model']} in Ollama takes over when Groq cannot answer")
+    if s.get("provider") in summary.SERVICES:
+        g, name = s[s["provider"]], summary.SERVICES[s["provider"]]
+        if summary.online_key(cfg, s["provider"]):
+            r.add("OK", "card summaries", f"{name} {g['model']} ({g['api_key_env']} is set; not called here, to save quota); "
+                                          f"{s['model']} in Ollama takes over when {name} cannot answer")
             return
-        no_key = f" ({g['api_key_env']} is not set, so Groq is not used: setx {g['api_key_env']} <key>)"
+        no_key = f" ({g['api_key_env']} is not set, so {name} is not used: setx {g['api_key_env']} <key>)"
     else:
         no_key = ""
     names = (models or summary.ollama_models)(cfg)

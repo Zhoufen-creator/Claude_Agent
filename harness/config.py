@@ -20,8 +20,9 @@ TIERS = ("haiku", "sonnet", "opus")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 CONFIG_NAME = "harness.toml"
 BROWSERS = ("edge", "default", "none")
-SUMMARY_PROVIDERS = ("groq", "ollama")
-REASONING_EFFORTS = ("low", "medium", "high")  # what Groq accepts for gpt-oss
+SUMMARY_PROVIDERS = ("gemini", "groq", "ollama")
+# online summary service -> the reasoning efforts it accepts
+REASONING_EFFORTS = {"gemini": ("minimal", "low", "medium", "high"), "groq": ("low", "medium", "high")}
 
 Config = dict[str, Any]
 
@@ -225,7 +226,9 @@ def is_loopback_url(url: Any) -> bool:
 
 
 def _validate_summary(s: dict[str, Any]) -> list[str]:
-    p: list[str] = _validate_groq(s.get("groq", {}))
+    p: list[str] = []
+    for name in REASONING_EFFORTS:
+        p += _validate_service(name, s.get(name, {}))
     if s.get("provider") not in SUMMARY_PROVIDERS:
         p.append(f"summary.provider must be one of {', '.join(SUMMARY_PROVIDERS)}")
     for key in ("enabled", "disable_thinking"):
@@ -233,7 +236,7 @@ def _validate_summary(s: dict[str, Any]) -> list[str]:
             p.append(f"summary.{key} must be true or false")
     if not is_loopback_url(s.get("endpoint")):
         p.append("summary.endpoint must be an http URL on a loopback address (localhost, 127.0.0.1 or ::1): "
-                 "it is the local model (D-128); an online service goes in [summary.groq]")
+                 "it is the local model (D-128); an online service goes in [summary.gemini] or [summary.groq]")
     for key in ("model", "language"):
         if not isinstance(s.get(key), str) or not s.get(key, "").strip():
             p.append(f"summary.{key} must be a non-empty string")
@@ -244,20 +247,20 @@ def _validate_summary(s: dict[str, Any]) -> list[str]:
     return p
 
 
-def _validate_groq(g: dict[str, Any]) -> list[str]:
+def _validate_service(name: str, g: dict[str, Any]) -> list[str]:
     p: list[str] = []
     endpoint = g.get("endpoint")
     if not isinstance(endpoint, str) or not (endpoint.startswith("https://") or is_loopback_url(endpoint)):
-        p.append("summary.groq.endpoint must be an https URL: the API key and card text are sent to it")
+        p.append(f"summary.{name}.endpoint must be an https URL: the API key and card text are sent to it")
     for key in ("model", "api_key_env"):
         if not isinstance(g.get(key), str) or not g.get(key, "").strip():
-            p.append(f"summary.groq.{key} must be a non-empty string")
-    if g.get("reasoning_effort") not in REASONING_EFFORTS:
-        p.append(f"summary.groq.reasoning_effort must be one of {', '.join(REASONING_EFFORTS)}")
+            p.append(f"summary.{name}.{key} must be a non-empty string")
+    if g.get("reasoning_effort") not in REASONING_EFFORTS[name]:
+        p.append(f"summary.{name}.reasoning_effort must be one of {', '.join(REASONING_EFFORTS[name])}")
     if not _is_int(g.get("max_output_tokens")) or g["max_output_tokens"] < 1:
-        p.append("summary.groq.max_output_tokens must be an integer >= 1")
+        p.append(f"summary.{name}.max_output_tokens must be an integer >= 1")
     for key, minimum in (("timeout_s", 0.001), ("max_wait_s", 0)):
         t = g.get(key)
         if not isinstance(t, (int, float)) or isinstance(t, bool) or t < minimum:
-            p.append(f"summary.groq.{key} must be a number {'> 0' if minimum else '>= 0'}")
+            p.append(f"summary.{name}.{key} must be a number {'> 0' if minimum else '>= 0'}")
     return p

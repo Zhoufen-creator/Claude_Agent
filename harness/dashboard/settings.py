@@ -44,7 +44,8 @@ GROUPS: list[dict[str, Any]] = [
     {"title": "Card summaries", "fields": [
         {"path": "summary.enabled", "label": "Write a short summary of each task", "kind": "bool"},
         {"path": "summary.provider", "label": "Written by", "kind": "choice", "options": list(config.SUMMARY_PROVIDERS),
-         "help": "groq sends the card text to Groq; ollama keeps it on this computer."}]},
+         "help": "gemini and groq send the card text, without secrets, to that service (Google may use free-tier text to "
+                 "improve its products); ollama keeps it on this computer."}]},
 ]
 FIELDS: dict[str, dict[str, Any]] = {f["path"]: f for g in GROUPS for f in g["fields"]}
 
