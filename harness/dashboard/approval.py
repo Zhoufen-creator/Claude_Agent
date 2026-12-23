@@ -184,6 +184,7 @@ def proposal(conn: sqlite3.Connection) -> dict[str, Any] | None:
     return {"plan_id": plan_id, "revision": rev["revision"], "created_at": rev["created_at"], "goal": obj.get("goal"),
             "source_docs": obj.get("source_docs", []), "milestone": obj.get("milestone"),
             "owner_notes": obj.get("owner_notes"), "tasks": tasks,
+            "titles": {t["id"]: t["title"] for t in tasks},
             # only what this revision adds or changes is up for review; the rest was approved before
             "review_tasks": [{**t, "change": kind[t["id"]]} for t in tasks if t["id"] in kind],
             "unchanged": [t for t in tasks if t["id"] not in kind],

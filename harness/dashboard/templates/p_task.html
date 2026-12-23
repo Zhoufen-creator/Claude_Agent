@@ -1,11 +1,11 @@
 {% from "_macros.html" import col_class, summary_block %}
 {% set t = d.task %}{% set c = d.card %}
 <p class="small"><a href="{{ base }}">← Board</a></p>
-<div class="small muted"><code>{{ t.task_id }}</code></div>
-<h1>{{ t.title }}</h1>
+<h1>{{ t.title }} <span class="tid">{{ t.task_id }}</span></h1>
+<p class="muted" style="margin:0">{{ d.story }}</p>
 <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 16px">
   <span class="chip c-{{ col_class(t.effective_status) }}">{{ d.status_label }}</span>
-  <span class="chip">{{ t.agent }}</span>
+  <span class="chip">{{ jobs.get(t.agent, t.agent) }}</span>
   <span class="chip">attempt {{ t.attempt }}/{{ d.max_attempts }}</span>
   {% if c.review %}<span class="chip">review: {{ c.review }}</span>{% endif %}
 </div>
@@ -52,7 +52,7 @@
     <dl class="kv">
       <dt>Status</dt><dd>{{ d.status_label }}</dd>
       <dt>Done by</dt><dd>{{ t.agent }}</dd>
-      <dt>Depends on</dt><dd>{% for x in c.depends_on or [] %}<a href="{{ base }}/tasks/{{ x }}">{{ x }}</a>{{ ', ' if not loop.last }}{% else %}nothing{% endfor %}</dd>
+      <dt>Depends on</dt><dd>{% for x in c.depends_on or [] %}<a href="{{ base }}/tasks/{{ x }}">{{ d.titles.get(x, x) }}</a>{{ ', ' if not loop.last }}{% else %}nothing{% endfor %}</dd>
       <dt>Files</dt><dd class="small">{{ (c.files or []) | join(', ') or '-' }}</dd>
       {% if c.checks %}<dt>Checks</dt><dd class="small">{% for x in c.checks %}<code>{{ x }}</code> {% endfor %}</dd>{% endif %}
       <dt>Updated</dt><dd>{{ t.updated_at | when }}</dd>

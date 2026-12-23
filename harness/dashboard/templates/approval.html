@@ -4,99 +4,150 @@
 {{ terminal_banner(owner.banner, base) }}
 {% if message %}<div class="callout {{ 'ok' if ok else 'refused' }}" role="status">{{ message }}</div>{% endif %}
 {% if not d %}
-<div class="panel"><h1>Nothing to approve</h1>
+<div class="panel nothing"><div><h1>Nothing to approve</h1>
   <p class="muted">No plan revision is waiting for approval in this project. When the planner proposes one, it shows up here.</p>
-  <p><a href="{{ base }}">Back to the board</a></p></div>
+  <p><a href="{{ base }}">Back to the board</a></p></div></div>
 {% else %}
-<div class="panel">
-  <div class="small muted">Plan {{ d.plan_id }} · revision {{ d.revision }} · proposed {{ d.created_at | when }}</div>
-  <h1>{{ d.goal }}</h1>
-  <div class="meta"><span>From docs: {{ d.source_docs | join(', ') or '-' }}</span>
-    {% if d.milestone %}<span>Milestone: {{ d.milestone }}</span>{% endif %}
-    <span>{{ d.tasks | length }} tasks</span></div>
-</div>
-
-<div class="panel">
-  <h2>Planner's notes for you</h2>
-  {% if d.owner_notes %}<div class="owner-notes">{{ d.owner_notes }}</div>
-  {% else %}<p class="muted">The planner left no notes on this revision.</p>{% endif %}
-</div>
-
-<div class="panel">
-  <h2>Changes {% if d.approved_revision %}against approved revision {{ d.approved_revision }}{% endif %}</h2>
-  <pre class="diff">{% for line in d.diff %}{{ line }}
-{% endfor %}</pre>
-</div>
-
 {% set can_send = enabled and has_pin and token %}
+<div class="panel plan-intro">
+  <div class="small muted">Plan waiting for your approval · proposed {{ d.created_at | when }}</div>
+  <h1>{{ d.goal }}</h1>
+  {% if d.owner_notes %}<h2>Planner's notes for you</h2><div class="owner-notes">{{ d.owner_notes }}</div>{% endif %}
+  <details><summary>Source docs and exact changes</summary>
+    <p class="small muted">Plan {{ d.plan_id }} · revision {{ d.revision }}{% if d.milestone %} · milestone {{ d.milestone }}{% endif %} · from {{ d.source_docs | join(', ') or '-' }}</p>
+    <p class="small"><strong>Changes{% if d.approved_revision %} against approved revision {{ d.approved_revision }}{% endif %}</strong></p>
+    <pre class="diff">{% for line in d.diff %}{{ line }}
+{% endfor %}</pre>
+  </details>
+</div>
+
 {% if can_send %}<form method="post" action="{{ base }}/approval" class="review-form" id="review" autocomplete="off">
   <input type="hidden" name="token" value="{{ token }}">{% endif %}
-<div class="panel">
-  <h2>{% if d.approved_revision %}Tasks to review: {{ d.review_tasks | length }} new or changed{% else %}Tasks{% endif %}</h2>
-  <p class="muted small">Mark each task OK or write a comment on it, not both: a comment clears the OK mark and OK clears the comment. All OK approves the revision; any comment sends it back to the planner with your comments.{% if d.approved_revision %} Only tasks this revision adds or changes are listed: the others were approved in revision {{ d.approved_revision }}.{% endif %}</p>
-  {% if d.removed %}
-  <div class="callout">Removed in this revision (their open work is abandoned on approval):
-    {% for t in d.removed %}<span class="mono">{{ t.id }}</span> {{ t.title }}{{ ' · ' if not loop.last }}{% endfor %}</div>
-  {% endif %}
-  {% if not d.review_tasks %}<p class="muted">No task is new or changed{% if d.removed %}: this revision only removes tasks{% endif %}. Send approves it unless you write a general comment.</p>{% endif %}
-  {% for t in d.review_tasks %}
-  <div class="review-task" data-task="{{ t.id }}">
-    <div class="rt-head"><span class="mono">{{ t.id }}</span> <span class="chip {{ 'c-ready' if t.change == 'new' else 'c-awaiting' }}">{{ t.change }}</span> <strong>{{ t.title }}</strong>
-      <span class="muted small">· {{ t.agent }} · review {{ t.review }}{% if t.depends_on %} · after {{ t.depends_on | join(', ') }}{% endif %}</span></div>
-    {% if cfg.summary.enabled %}{{ summary_block(t, src=base ~ '/p/summary/' ~ t.id ~ '?revision=' ~ d.revision, queued=true) }}
-    {% else %}{{ card_detail(t) }}{% endif %}
-    {% if can_send %}
-    <div class="rt-review">
-      <label class="ok-mark"><input type="checkbox" name="ok:{{ t.id }}" value="1"> OK</label>
-      <textarea name="comment:{{ t.id }}" rows="2" placeholder="Comment on {{ t.id }} (sends the plan back)"></textarea>
+<h2>{% if d.approved_revision %}{{ d.review_tasks | length }} new or changed task{{ 's' if d.review_tasks | length != 1 }}{% else %}{{ d.review_tasks | length }} task{{ 's' if d.review_tasks | length != 1 }}{% endif %} to review</h2>
+<p class="muted small">Open a card to read what it will do, then mark it OK or write a comment, not both. All OK approves the plan; any comment sends it back to the planner.</p>
+{% if d.removed %}
+<div class="callout">Removed in this revision (their open work is dropped on approval):
+  {% for t in d.removed %}<strong>{{ t.title }}</strong> <span class="tid">{{ t.id }}</span>{{ ' · ' if not loop.last }}{% endfor %}</div>
+{% endif %}
+{% if not d.review_tasks %}<p class="muted">No task is new or changed{% if d.removed %}: this revision only removes tasks{% endif %}. Send approves it unless you write a general comment.</p>{% endif %}
+<div class="rgrid">
+{% for t in d.review_tasks %}
+<article class="review-task" data-task="{{ t.id }}">
+  <button type="button" class="rcard" data-open aria-haspopup="dialog">
+    <span class="rcard-top"><span class="chip {{ 'c-ready' if t.change == 'new' else 'c-awaiting' }}">{{ t.change }}</span><span class="rstate">not reviewed</span></span>
+    <span class="rcard-title">{{ t.title }}</span>
+    <span class="rcard-text" data-brief>{{ t.description }}</span>
+    <span class="rcard-foot"><span>{{ jobs.get(t.agent, t.agent) }}{% if t.files %} · {{ t.files | length }} file{{ 's' if t.files | length != 1 }}{% endif %}</span><span class="tid">{{ t.id }}</span></span>
+  </button>
+  <dialog class="sheet" aria-labelledby="h-{{ t.id }}">
+    <div class="sheet-head">
+      <div><div class="small muted">Task {{ loop.index }} of {{ loop.length }} · {{ t.change }} · {{ jobs.get(t.agent, t.agent) }} · {{ t.id }}</div>
+        <h2 id="h-{{ t.id }}">{{ t.title }}</h2></div>
+      <button type="button" class="sheet-x" data-close aria-label="Close">×</button>
     </div>
-    {% endif %}
-  </div>
-  {% endfor %}
-  {% if d.approved_revision and d.unchanged %}
-  <details class="unchanged"><summary>{{ d.unchanged | length }} unchanged task{{ 's' if d.unchanged | length > 1 }} (already approved)</summary>
-    <ul class="small">{% for t in d.unchanged %}<li><span class="mono">{{ t.id }}</span> {{ t.title }}</li>{% endfor %}</ul>
-  </details>
-  {% endif %}
+    <div class="sheet-body">
+      {% if cfg.summary.enabled %}{{ summary_block(t, src=base ~ '/p/summary/' ~ t.id ~ '?revision=' ~ d.revision, queued=true) }}
+      {% else %}{{ card_detail(t) }}{% endif %}
+      {% if t.depends_on %}<p class="small muted">Starts after: {% for x in t.depends_on %}{{ d.titles.get(x, x) }}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+    </div>
+    <div class="sheet-foot">
+      {% if can_send %}
+      <textarea name="comment:{{ t.id }}" rows="2" aria-label="Comment on {{ t.title }}" placeholder="Want something changed? Write it here (sends the plan back)"></textarea>
+      <div class="actions">
+        <label class="ok-mark"><input type="checkbox" name="ok:{{ t.id }}" value="1"> OK</label>
+        <span class="grow"></span>
+        <button type="button" class="btn" data-step="-1">‹ Previous</button>
+        <button type="button" class="btn" data-step="1">Next ›</button>
+        <button type="button" class="btn primary" data-accept>OK, next task</button>
+      </div>
+      {% else %}
+      <div class="actions"><span class="grow"></span><button type="button" class="btn" data-step="-1">‹ Previous</button><button type="button" class="btn" data-step="1">Next ›</button></div>
+      {% endif %}
+    </div>
+  </dialog>
+</article>
+{% endfor %}
 </div>
+{% if d.approved_revision and d.unchanged %}
+<details class="unchanged"><summary>{{ d.unchanged | length }} unchanged task{{ 's' if d.unchanged | length > 1 }} (already approved)</summary>
+  <ul class="small">{% for t in d.unchanged %}<li>{{ t.title }} <span class="tid">{{ t.id }}</span></li>{% endfor %}</ul>
+</details>
+{% endif %}
 
-<div class="panel">
-  <h2>Decision</h2>
-  {% if not enabled %}
-  <p>Dashboard approval is turned off for this project (<code>plan.dashboard_approval = false</code>).
-    Use <code>harness plan approve {{ d.plan_id }}</code> or <code>harness plan reject {{ d.plan_id }} --reason "…"</code> in the project folder.</p>
-  {% elif not has_pin %}
-  <p>No owner PIN is set. Run <code>harness dashboard --set-pin</code> in a terminal to set one, then reload this page.
-    Meanwhile, use <code>harness plan approve {{ d.plan_id }}</code> in the project folder.</p>
-  {% else %}
-  <p class="muted small">Logged in as the owner · <a href="/logout">Log out</a></p>
-  <label>General comment (optional; any comment sends the plan back) <textarea name="general" rows="2"></textarea></label>
+{% if not enabled %}
+<div class="panel"><p>Dashboard approval is turned off for this project (<code>plan.dashboard_approval = false</code>).
+  Use <code>harness plan approve {{ d.plan_id }}</code> or <code>harness plan reject {{ d.plan_id }} --reason "…"</code> in the project folder.</p></div>
+{% elif not has_pin %}
+<div class="panel"><p>No owner PIN is set. Run <code>harness dashboard --set-pin</code> in a terminal to set one, then reload this page.
+  Meanwhile, use <code>harness plan approve {{ d.plan_id }}</code> in the project folder.</p></div>
+{% else %}
+<div class="sendbar">
+  <details><summary>Comment on the whole plan (optional)</summary>
+    <textarea name="general" rows="2" aria-label="Comment on the whole plan" placeholder="Any comment sends the plan back. At most {{ cfg.channel.max_message_chars }} characters in all."></textarea></details>
   <div class="actions">
+    <span id="send-hint" role="status">Mark every task OK or comment on it first.</span>
+    <span class="grow"></span>
+    <a class="small muted" href="/logout">Log out</a>
     {% if d.review_tasks | length > 1 %}<button type="button" class="btn" id="all-ok">Mark all {{ d.review_tasks | length }} tasks OK</button>{% endif %}
     <button type="submit" class="btn primary" id="send">Send review</button>
-    <span class="muted small" id="send-hint">Mark every task OK or comment on it first.</span>
   </div>
-  <p class="muted small">At most {{ cfg.channel.max_message_chars }} characters in all. The orchestrator gets your decision through Claude Code when it was started with <code>harness up</code>; otherwise on its next <code>get_status</code>.</p>
-  {% endif %}
 </div>
+{% endif %}
 {% if can_send %}</form>
+{% endif %}
 <script>
 (function () {
+  var tasks = Array.prototype.slice.call(document.querySelectorAll('.review-task'));
+  function sheet(t) { return t.querySelector('dialog'); }
+  function show(t) {
+    tasks.forEach(function (x) { if (x !== t && sheet(x).open) sheet(x).close(); });
+    if (t && !sheet(t).open) sheet(t).showModal();
+  }
+  tasks.forEach(function (t, i) {
+    t.addEventListener('click', function (e) {
+      var step = e.target.closest('[data-step]');
+      if (e.target.closest('[data-open]')) show(t);
+      else if (e.target.closest('[data-close]') || e.target === sheet(t)) sheet(t).close();  // the dialog itself = its backdrop
+      else if (step) show(tasks[(i + Number(step.dataset.step) + tasks.length) % tasks.length]);
+    });
+    // the card shows the summary's main line once it has arrived (dashboard.js)
+    t.addEventListener('harness:summary', function () {
+      var main = t.querySelector('.sum-main');
+      if (main) t.querySelector('[data-brief]').textContent = main.textContent.replace(/^[^:]*:\s*/, '');
+    });
+  });
+
   var form = document.getElementById('review'), send = document.getElementById('send'), hint = document.getElementById('send-hint');
+  if (!form) return;  // reading only: no PIN set, or approval is off here
+  function okOf(t) { return t.querySelector('input[name^="ok:"]'); }
+  function commentOf(t) { return t.querySelector('textarea[name^="comment:"]'); }
+  function stateOf(t) { return commentOf(t).value.trim() ? 'comment' : (okOf(t).checked ? 'ok' : 'open'); }
+  var LABEL = {open: 'not reviewed', ok: '✓ OK', comment: '✎ commented'};
   function update() {
-    var tasks = form.querySelectorAll('.review-task'), open = 0, comments = 0;
+    var open = 0, comments = 0;
     tasks.forEach(function (t) {
-      var id = t.getAttribute('data-task');
-      var ok = form.querySelector('input[name="ok:' + id + '"]').checked;
-      var c = form.querySelector('textarea[name="comment:' + id + '"]').value.trim();
-      if (c) comments++; else if (!ok) open++;
+      var st = stateOf(t);
+      if (st === 'comment') comments++; else if (st === 'open') open++;
+      t.dataset.state = st;
+      t.querySelector('.rstate').textContent = LABEL[st];
+      t.querySelector('[data-accept]').textContent = st === 'comment' ? 'Keep comment, next task' : 'OK, next task';
     });
     if (form.querySelector('textarea[name="general"]').value.trim()) comments++;
     send.disabled = open > 0;
-    hint.textContent = open > 0 ? 'Mark every task OK or comment on it first (' + open + ' left).'
-      : (comments ? 'Sends the plan back to the planner with your comments.' : 'Approves the revision.');
-    send.textContent = open > 0 ? 'Send review' : (comments ? 'Send comments (reject)' : 'Send: approve revision {{ d.revision }}');
+    hint.textContent = open > 0 ? (tasks.length - open) + ' of ' + tasks.length + ' reviewed'
+      : (comments ? 'Sends the plan back to the planner with your comments.' : 'Everything is OK: Send approves the plan.');
+    send.textContent = open > 0 ? 'Send review' : (comments ? 'Send comments (reject)' : 'Send: approve the plan');
   }
+  // the main button of a card: OK (or keep the comment), then on to the next card that is not reviewed yet
+  tasks.forEach(function (t, i) {
+    t.querySelector('[data-accept]').addEventListener('click', function () {
+      if (stateOf(t) === 'open') okOf(t).checked = true;
+      update();
+      var next = tasks.slice(i + 1).concat(tasks.slice(0, i)).filter(function (x) { return stateOf(x) === 'open'; })[0];
+      show(next);
+      if (!next) send.focus();
+    });
+  });
   // OK and a comment exclude each other (D-127): a comment clears the task's OK mark, ticking OK clears the comment.
   function exclusive(e) {
     var el = e.target, name = el.getAttribute('name') || '', id;
@@ -114,11 +165,7 @@
   // One click for a long revision: every task without a comment gets OK; commented tasks keep their comment.
   var allOk = document.getElementById('all-ok');
   if (allOk) allOk.addEventListener('click', function () {
-    form.querySelectorAll('.review-task').forEach(function (t) {
-      var id = t.getAttribute('data-task');
-      if (!form.querySelector('textarea[name="comment:' + id + '"]').value.trim())
-        form.querySelector('input[name="ok:' + id + '"]').checked = true;
-    });
+    tasks.forEach(function (t) { if (stateOf(t) === 'open') okOf(t).checked = true; });
     update();
     send.focus();
   });
@@ -132,10 +179,10 @@
 })();
 </script>
 {% endif %}
-{% endif %}
 
-<div class="panel">
-  <h2>Sent to the orchestrator</h2>
+{% if owner.deliveries %}
+<details class="panel sent"{% if owner.deliveries | selectattr('late') | list %} open{% endif %}><summary>Your messages to the orchestrator ({{ owner.deliveries | length }})</summary>
   {{ deliveries(owner.deliveries, cfg) }}
-</div>
+</details>
+{% endif %}
 {% endblock %}

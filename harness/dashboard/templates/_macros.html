@@ -19,14 +19,14 @@
   <div class="label">Claude usage · 5-hour window</div>
   {% set v = u.five_hour_pct if u else none %}
   <div class="value">{{ v | pct }}</div>
-  <div class="sub">{% if u %}resets {{ u.five_hour_resets_at | reset }}{% if bc %} · harness pauses at {{ bc.five_hour_stop }}%{% endif %}{% else %}not reported yet{% endif %}</div>
+  <div class="sub">{% if u and u.five_hour_over %}reset since the last reading ({{ u.ts | when }}){% elif u %}resets {{ u.five_hour_resets_at | reset }}{% if bc %} · harness pauses at {{ bc.five_hour_stop }}%{% endif %}{% else %}not reported yet{% endif %}</div>
   <div class="meter {{ 'bad' if bc and v is not none and v >= bc.five_hour_stop else ('warn' if bc and v is not none and v >= bc.five_hour_warn else '') }}"><span style="width: {{ v or 0 }}%"></span></div>
 </div>
 <div class="tile">
   <div class="label">Claude usage · this week</div>
   {% set w = u.seven_day_pct if u else none %}
   <div class="value">{{ w | pct }}</div>
-  <div class="sub">{% if u %}resets {{ u.seven_day_resets_at | reset }}{% if bc %} · pauses at {{ bc.weekly_stop }}%{% endif %}{% else %}not reported yet{% endif %}</div>
+  <div class="sub">{% if u and u.seven_day_over %}reset since the last reading ({{ u.ts | when }}){% elif u %}resets {{ u.seven_day_resets_at | reset }}{% if bc %} · pauses at {{ bc.weekly_stop }}%{% endif %}{% else %}not reported yet{% endif %}</div>
   <div class="meter {{ 'bad' if bc and w is not none and w >= bc.weekly_stop else ('warn' if bc and w is not none and w >= bc.weekly_warn else '') }}"><span style="width: {{ w or 0 }}%"></span></div>
 </div>
 {%- endmacro %}

@@ -9,15 +9,23 @@
   var RETRY_MS = 2000;
   var ws = null, replaying = false, running = false, closing = false;
 
+  function colours() {  // from the page's theme (theme.css); the fallbacks are the plain look
+    var css = getComputedStyle(document.documentElement);
+    function v(name, plain) { return css.getPropertyValue(name).trim() || plain; }
+    return {background: v("--term-bg", "#0c0c0c"), foreground: v("--term-ink", "#cccccc"),
+            cursor: v("--term-cursor", "#ffffff"), selectionBackground: v("--term-select", "#ffffff4d")};
+  }
+
   var term = new window.Terminal({
     cursorBlink: true, fontSize: 14, scrollback: 10000,
     fontFamily: '"Cascadia Mono", Consolas, ui-monospace, monospace',
     windowsPty: {backend: "conpty", buildNumber: Number(page.dataset.build)},
-    theme: {background: "#0c0c0c", foreground: "#cccccc"}
+    theme: colours()
   });
   var fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(document.getElementById("term"));
+  document.addEventListener("harness:theme", function () { term.options.theme = colours(); });
 
   function send(msg) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); }
 

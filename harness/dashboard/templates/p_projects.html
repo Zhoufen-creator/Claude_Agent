@@ -4,7 +4,7 @@
 <div class="tiles">{{ usage_tiles(usage, none, none) }}</div>
 
 {% if not items %}
-<div class="panel"><p class="muted" style="margin:0">No projects yet. Run <code>harness up</code> inside a project folder and it will show up here.</p></div>
+<div class="panel nothing"><p class="muted" style="margin:0">No projects yet. Run <code>harness up</code> inside a project folder and it will show up here.</p></div>
 {% else %}
 <div class="projects">
 {% for p in items %}{% set s = p.summary %}
@@ -13,11 +13,11 @@
   <button type="button" class="proj-menu-btn" data-menu aria-haspopup="menu" aria-expanded="false" title="Options for {{ p.name }}" aria-label="Options for {{ p.name }}">&#8942;</button>
   <div class="proj-menu-list" role="menu" hidden>
     <button type="button" role="menuitem" data-rename="{{ p.id }}" data-name="{{ p.name }}">Rename</button>
-    <button type="button" role="menuitem" disabled title="Coming soon">Edit</button>
+    {% if p.problem != 'folder not found' %}<a role="menuitem" href="/projects/{{ p.id }}/settings">Settings</a>{% endif %}
     <button type="button" role="menuitem" class="danger" data-remove="{{ p.id }}" data-name="{{ p.name }}" title="Remove {{ p.name }} from this list (its files stay)">Delete</button>
   </div>
 </div>
-<a class="proj" href="/projects/{{ p.id }}{{ '/approval' if s and s.state == 'awaiting approval' else ('/inbox' if s and s.open_questions else '') }}" title="{{ p.root }}">
+<a class="proj" href="/projects/{{ p.id }}{{ '/settings' if p.problem and p.problem.startswith('harness.toml') else '/approval' if s and s.state == 'awaiting approval' else ('/inbox' if s and s.open_questions else '') }}" title="{{ p.root }}">
   <div class="top">
     <span class="name">{{ p.name }}</span>
     {% if s %}
@@ -39,7 +39,7 @@
     <span>last activity {{ s.last_event | when }}</span>
   </div>
   {% else %}
-  <div class="goal">{{ 'Folder was moved or deleted' if p.problem == 'folder not found' else ('Settings file has an error' if p.problem.startswith('harness.toml') else 'Nothing recorded yet') }}</div>
+  <div class="goal">{{ 'Folder was moved or deleted' if p.problem == 'folder not found' else ('Settings file has an error: open to repair it' if p.problem.startswith('harness.toml') else 'Nothing recorded yet') }}</div>
   {% endif %}
 </a>
 </div>

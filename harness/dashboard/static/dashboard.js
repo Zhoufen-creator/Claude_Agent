@@ -84,7 +84,7 @@
   });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeMenus(); });
 
-  function postJSON(url, body) {
+  function postJSON(url, body, onRefused) {
     return fetch(url, {
       method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
     }).then(function (r) {
@@ -94,10 +94,13 @@
         if (window.confirm(res.body.message + " Open the login page?")) window.location.href = res.body.login;
         return null;
       }
-      toast(res.body.message, res.body.ok ? "ok" : "err");
+      if (!res.body.ok && onRefused) onRefused(res.body.message);
+      else toast(res.body.message, res.body.ok ? "ok" : "err");
       return res.body.ok ? res.body : null;
     }).catch(function () { toast("Could not reach the dashboard server", "err"); return null; });
   }
+
+  H.postJSON = postJSON;  // the settings page saves with it
 
   document.addEventListener("click", function (e) {
     var t = e.target.closest ? e.target : null;
@@ -154,12 +157,8 @@
      stopSummaries() ends it at once (the review form calls it on Send). */
   var sumQueue = Array.prototype.slice.call(document.querySelectorAll("[data-summary-src]"));
   var sumCtl = null, sumStopped = false;
-  function nextSummary() {
-    if (sumStopped) return;
-    var el = sumQueue.shift();
-    if (!el) return;
-    sumCtl = window.AbortController ? new AbortController() : null;
-    fetch(el.getAttribute("data-summary-src"), {credentials: "same-origin", signal: sumCtl ? sumCtl.signal : undefined})
+  function loadSummary(el, signal) {
+    return fetch(el.getAttribute("data-summary-src"), {credentials: "same-origin", signal: signal})
       .then(function (r) { return r.ok ? r.text() : null; })
       .then(function (html) {
         if (html && el.isConnected) {
@@ -170,11 +169,18 @@
             var wasOpen = el.querySelector("details[open]");  // keep "Chi tiết" open if the owner opened it
             el.replaceWith(fresh);
             if (wasOpen && fresh.querySelector("details")) fresh.querySelector("details").open = true;
+            fresh.dispatchEvent(new Event("harness:summary", {bubbles: true}));  // the review card shows its main line
           }
         }
       })
-      .catch(function () { /* stopped, or the server is busy: the card text is still under Chi tiết */ })
-      .then(function () { sumCtl = null; nextSummary(); });
+      .catch(function () { /* stopped, or the server is busy: the card text is still under Chi tiết */ });
+  }
+  function nextSummary() {
+    if (sumStopped) return;
+    var el = sumQueue.shift();
+    if (!el) return;
+    sumCtl = window.AbortController ? new AbortController() : null;
+    loadSummary(el, sumCtl ? sumCtl.signal : undefined).then(function () { sumCtl = null; nextSummary(); });
   }
   H.stopSummaries = function () {
     sumStopped = true;
@@ -182,6 +188,33 @@
   };
   window.addEventListener("beforeunload", H.stopSummaries);
   nextSummary();
+
+  /* ---------- quick view: a task opens over the page; Ctrl/middle click still opens its own page */
+  var peek = document.getElementById("peek"), peekCtl = null;
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest("[data-peek]");
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    fetch(H.base + "/p/peek/" + encodeURIComponent(a.dataset.peek), {credentials: "same-origin"})
+      .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.text(); })
+      .then(function (html) {
+        peek.innerHTML = html;
+        if (!peek.open) peek.showModal();
+        var sum = peek.querySelector("[data-summary-src]");
+        peekCtl = window.AbortController ? new AbortController() : null;
+        if (sum) loadSummary(sum, peekCtl ? peekCtl.signal : undefined);
+      })
+      .catch(function () { window.location.href = a.href; });
+  });
+  peek.addEventListener("click", function (e) { if (e.target === peek || e.target.closest("[data-close]")) peek.close(); });
+  peek.addEventListener("close", function () { if (peekCtl) peekCtl.abort(); peek.innerHTML = ""; });
+
+  /* ---------- activity filter (on <body>, so polling does not reset it) */
+  document.body.dataset.show = "all";
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-filter]");
+    if (b) document.body.dataset.show = b.dataset.filter;
+  });
 
   /* ---------- go on past a usage limit */
   document.addEventListener("click", function (e) {
@@ -215,6 +248,7 @@
   function busyForm() {
     var main = document.querySelector("main");
     if (!main) return false;
+    if (main.querySelector("dialog[open]")) return true;  // reading a task card
     var a = document.activeElement;
     if (a && main.contains(a) && /^(TEXTAREA|INPUT|SELECT)$/.test(a.tagName) && a.type !== "hidden") return true;
     return Array.prototype.some.call(main.querySelectorAll("textarea"), function (t) { return t.value.trim(); }) ||
@@ -243,9 +277,8 @@
           seen = newest;
         }
         var fresh = ids.filter(function (i) { return i > seen; }).length;
-        setBadge("overview", d.overview || 0);
+        setBadge("overview", (d.overview || 0) + (d.inbox || 0));  // an open question shows as a callout on the board
         setBadge("approval", d.approval || 0);
-        setBadge("inbox", d.inbox || 0);
         setBadge("activity", fresh, true);
         // the orchestrator's turn ended or a prompt is open: a dot until the owner has looked at the terminal
         var waiting = d.terminal_id || 0;
@@ -257,6 +290,11 @@
       })
       .catch(function () { /* the server may be restarting */ });
   }
+  // a hidden page is not polled (only the badges are, for the count in its title): catch up when it is shown again
+  document.addEventListener("visibilitychange", function () {
+    var live = document.getElementById("live");
+    if (!document.hidden && live && live.hasAttribute("hx-get") && window.htmx && !dragging) window.htmx.trigger(live, "refresh");
+  });
   refreshBadges();
   setInterval(refreshBadges, Math.max(H.pollMs || 5000, 2000));
 

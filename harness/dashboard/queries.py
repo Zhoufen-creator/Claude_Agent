@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -39,16 +40,24 @@ def tasks(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, Any]:
     if not pid:
         return {"plan": None, "tasks": []}
     rev = planmod.latest_revision(conn, pid)
-    out = []
-    for t in status.tasks(conn, pid):
+    out: list[dict[str, Any]] = []
+    rows = status.tasks(conn, pid)
+    by_id = {t["task_id"]: t for t in rows}
+    for t in rows:
         d = status.last_decision(conn, pid, t["task_id"])
         run = status.last_run(conn, pid, t["task_id"], "work", t["attempt"])
+        st = t["effective_status"]
+        ck = checks_of(conn, run)
+        rv = status.review_verdict(conn, pid, t["task_id"], t["attempt"])
         out.append({
-            "id": t["task_id"], "title": t["title"], "status": t["effective_status"], "agent": t["agent"],
-            "attempt": t["attempt"], "decision": d, "checks": status.check_summary(conn, run["id"] if run else None),
-            "review": status.review_verdict(conn, pid, t["task_id"], t["attempt"]),
+            "id": t["task_id"], "title": t["title"], "status": st, "agent": t["agent"],
+            "attempt": t["attempt"], "decision": d, "checks": ck, "review": rv, "column": COLUMN_OF.get(st, "abandoned"),
+            "story": story(st, waiting_for(json.loads(t["card_json"]), by_id), ck, rv["verdict"] if rv else None),
         })
-    return {"plan": rev, "tasks": out}
+    order = [("attention", "Needs attention"), ("progress", "In progress"), ("ready", "Ready to start"),
+             ("waiting", "Waiting"), ("done", "Done"), ("abandoned", "Dropped")]
+    groups = [{"key": k, "title": title, "tasks": [t for t in out if t["column"] == k]} for k, title in order]
+    return {"plan": rev, "tasks": out, "groups": [g for g in groups if g["tasks"]]}
 
 
 def task_detail(conn: sqlite3.Connection, cfg: dict[str, Any], task_id: str) -> dict[str, Any] | None:
@@ -234,6 +243,19 @@ def latest_usage(conn: sqlite3.Connection) -> dict[str, Any] | None:
                         " FROM usage_snapshots ORDER BY ts DESC LIMIT 1")
 
 
+def usage_view(u: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A reading as the tiles show it: once a window's reset time has passed, its old percentage means nothing."""
+    if u is None:
+        return None
+    now = datetime.now().timestamp()
+    out = dict(u)
+    for key in ("five_hour", "seven_day"):
+        out[f"{key}_over"] = bool(u[f"{key}_resets_at"]) and u[f"{key}_resets_at"] <= now
+        if out[f"{key}_over"]:
+            out[f"{key}_pct"] = None
+    return out
+
+
 # Board columns: each groups task statuses that need the same kind of attention.
 COLUMNS = (
     ("waiting", "Waiting", ("pending",), "on other tasks"),
@@ -244,10 +266,56 @@ COLUMNS = (
 )
 STATUS_LABEL = {
     "pending": "waiting", "ready": "ready", "routed": "model chosen", "running": "working", "reviewing": "in review",
-    "awaiting_decision": "awaiting decision", "checks_failed": "checks failed", "needs_refinement": "needs refinement",
+    "awaiting_decision": "confirming", "checks_failed": "checks failed", "needs_refinement": "needs refinement",
     "done": "done", "abandoned": "abandoned",
 }
 COLUMN_OF = {st: key for key, _, sts, _ in COLUMNS for st in sts}
+# what each agent does and what each orchestrator decision means, in the owner's words
+JOB = {"implementer": "Coding", "tester": "Testing", "reviewer": "Review", "review": "Review", "planner": "Planning",
+       "work": "Work"}
+DECISION = {"accept": "Task done", "retry": "Sent back for another try", "refine": "Sent back: the card needs more detail",
+            "abandon": "Task dropped"}
+
+
+def without_id(message: str, task_id: str | None) -> str:
+    """An alert message without the task id in front: the page shows the task's title next to it."""
+    return message.removeprefix(f"{task_id}: ") if task_id else message
+
+
+CHECK_NAME = {"report_valid": "report format", "docs_unchanged": "protected files changed"}
+
+
+def checks_of(conn: sqlite3.Connection, run: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The run's check results with readable names. `fixing`: some failed but the run is still open, so the harness
+    sent them back and the subagent is working on them (ARCHITECTURE §7.4); only a run that ended failed has failed."""
+    ck = status.check_summary(conn, run["id"] if run else None)
+    if run is None or ck is None:
+        return None
+    return {"passed": ck["passed"], "failed": [CHECK_NAME.get(n, n) for n in ck["failed"]],
+            "fixing": not ck["passed"] and run["ended_at"] is None}
+
+
+def story(st: str, waiting_for: list[str], ck: dict[str, Any] | None, review: str | None) -> str:
+    """One plain sentence on where a task stands (`st` is its effective status)."""
+    failed = ck["failed"] if ck else []
+    if st == "running" and ck and ck["fixing"]:
+        return "Fixing before hand-in: " + ", ".join(failed)
+    if st == "pending":
+        return "Waiting for: " + ", ".join(waiting_for) if waiting_for else "Waiting for other tasks"
+    if st == "checks_failed":
+        return "Checks failed: " + ", ".join(failed) if failed else "Checks failed"
+    if st == "done":
+        return "Finished, review passed" if review == "pass" else "Finished"
+    return {"ready": "Can start any time", "routed": "Model chosen, about to start", "running": "Being worked on now",
+            "reviewing": "Being reviewed", "awaiting_decision": "Finished and checked, waiting for the orchestrator to confirm",
+            "needs_refinement": "The task card is unclear and needs more detail",
+            "abandoned": "Dropped from the plan"}.get(st, st.replace("_", " "))
+
+
+def waiting_for(card: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> list[str]:
+    """Titles of the tasks this one still waits for."""
+    return [by_id[i]["title"] if i in by_id else i for i in card.get("depends_on") or []
+            if i not in by_id or by_id[i]["status"] != "done"]
 
 
 def plan_header(conn: sqlite3.Connection) -> dict[str, Any] | None:
@@ -273,7 +341,9 @@ def board(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, Any]:
     cards: list[dict[str, Any]] = []
     if pid:
         live = {r["task_id"]: r for r in status.running_runs(conn, cfg) if r["task_id"]}
-        for t in status.tasks(conn, pid):
+        rows = status.tasks(conn, pid)
+        by_id = {t["task_id"]: t for t in rows}
+        for t in rows:
             card = json.loads(t["card_json"])
             d = status.last_decision(conn, pid, t["task_id"])
             run = status.last_run(conn, pid, t["task_id"], "work", t["attempt"])
@@ -282,9 +352,9 @@ def board(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, Any]:
                 "id": t["task_id"], "title": t["title"], "agent": t["agent"], "status": st,
                 "label": STATUS_LABEL.get(st, st), "column": COLUMN_OF.get(st, "abandoned"),
                 "attempt": t["attempt"], "max_attempts": cfg["routing"]["max_attempts"],
-                "depends_on": card.get("depends_on") or [], "criteria": len(card.get("acceptance_criteria") or []),
+                "waiting_for": waiting_for(card, by_id), "criteria": len(card.get("acceptance_criteria") or []),
                 "model": d["final_model"] if d else None, "effort": d["final_effort"] if d else None,
-                "checks": status.check_summary(conn, run["id"] if run else None),
+                "checks": checks_of(conn, run),
                 "review": status.review_verdict(conn, pid, t["task_id"], t["attempt"]),
                 "live": live.get(t["task_id"]), "updated_at": t["updated_at"],
             })
@@ -296,10 +366,11 @@ def board(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, Any]:
     counts["abandoned"] = len(abandoned)
     segments = [{"key": c["key"], "title": c["title"], "n": counts[c["key"]],
                  "pct": (100 * counts[c["key"]] / total) if total else 0} for c in reversed(columns)]
-    usage = latest_usage(conn)
-    attention = open_alerts(conn, pid, cfg["dashboard"]["board_alert_rows"])
+    titles = {c["id"]: c["title"] for c in cards}
+    attention = [{**a, "title": titles.get(a["task_id"]), "message": without_id(a["message"], a["task_id"])}
+                 for a in open_alerts(conn, pid, cfg["dashboard"]["board_alert_rows"])]
     return {"plan": plan, "columns": columns, "abandoned": abandoned, "total": total, "counts": counts,
-            "segments": segments, "usage": usage, "budget": status.budget(conn, cfg, pid), "alerts": attention,
+            "segments": segments, "budget": status.budget(conn, cfg, pid), "alerts": attention,
             "pct_done": (100 * counts["done"] / total) if total else 0, **owner_state(conn, cfg)}
 
 
@@ -353,7 +424,12 @@ def task_page(conn: sqlite3.Connection, cfg: dict[str, Any], task_id: str, root:
             if name.startswith("criterion ") and name[len("criterion "):].isdigit():
                 met[int(name[len("criterion "):])] = e
     criteria = [{"text": c, "review": met.get(i)} for i, c in enumerate(d["card"].get("acceptance_criteria") or [])]
-    return {**d, "status_label": STATUS_LABEL.get(t["effective_status"], t["effective_status"]),
+    by_id = {x["task_id"]: x for x in status.tasks(conn, t["plan_id"])}
+    ck = checks_of(conn, (attempts.get(t["attempt"]) or {}).get("work"))
+    rv = status.review_verdict(conn, t["plan_id"], task_id, t["attempt"])
+    said = story(t["effective_status"], waiting_for(d["card"], by_id), ck, rv["verdict"] if rv else None)
+    return {**d, "story": said, "titles": {i: x["title"] for i, x in by_id.items()},
+            "status_label": STATUS_LABEL.get(t["effective_status"], t["effective_status"]),
             "attempts": sorted(attempts.values(), key=lambda a: -a["n"]), "criteria": criteria,
             "max_attempts": cfg["routing"]["max_attempts"]}
 
@@ -363,39 +439,76 @@ def _duration(start: str | None, end: str | None) -> float | None:
     return (b - a).total_seconds() if a and b else None
 
 
+def _day(ts: str | None) -> str:
+    """The local day of an event as a heading: Today, Yesterday, else the date."""
+    d = db.parse_ts(ts)
+    if d is None:
+        return "Unknown date"
+    day = d.astimezone().date()
+    ago = (datetime.now().date() - day).days
+    return {0: "Today", 1: "Yesterday"}.get(ago) or day.strftime("%A, %d %B %Y")
+
+
+def _event(ts: str | None, kind: str, text: str, detail: str | None = None, plan_id: str | None = None,
+           task_id: str | None = None, show: str = "step") -> dict[str, Any]:
+    return {"ts": ts, "kind": kind, "text": text, "detail": detail, "plan_id": plan_id, "task_id": task_id, "show": show}
+
+
 def timeline(conn: sqlite3.Connection, cfg: dict[str, Any]) -> list[dict[str, Any]]:
-    """Readable history: plan changes, model choices, runs, reviews and orchestrator decisions (newest first)."""
+    """Readable history, newest first: plan changes, model choices, runs, reviews and orchestrator decisions. Each
+    entry names its task by title. `show` is the page's filter: `result`, `problem`, or `step` (only under All)."""
     lim = cfg["dashboard"]["activity_limit"]
     items: list[dict[str, Any]] = []
-    for p in db.rows(conn, "SELECT plan_id, revision, created_at, decided_at, status, goal FROM plans"):
-        items.append({"ts": p["created_at"], "kind": "plan", "task_id": None,
-                      "text": f"Plan {p['plan_id']} revision {p['revision']} proposed"})
+    plans = db.rows(conn, "SELECT plan_id, revision, created_at, decided_at, status, goal, reject_reason FROM plans"
+                          " ORDER BY created_at")
+    for p in plans:
+        items.append(_event(p["created_at"], "plan", f"New plan to review (revision {p['revision']})", p["goal"],
+                            show="result"))
         if p["decided_at"]:
-            items.append({"ts": p["decided_at"], "kind": "plan", "task_id": None,
-                          "text": f"Plan {p['plan_id']} revision {p['revision']} {p['status']}"})
-    for x in db.rows(conn, "SELECT ts, task_id, role, attempt, final_model, final_effort, source FROM routing_decisions"
-                           " ORDER BY id DESC LIMIT ?", (lim,)):
-        who = "reviewer" if x["role"] == "review" else "work"
-        items.append({"ts": x["ts"], "kind": "route", "task_id": x["task_id"],
-                      "text": f"{who} attempt {x['attempt']} assigned to {x['final_model']} · {x['final_effort']} effort"})
-    for r in db.rows(conn, "SELECT task_id, role, attempt, agent_type, model, started_at, ended_at, outcome FROM runs"
-                           " ORDER BY id DESC LIMIT ?", (lim,)):
-        name = r["agent_type"] or r["role"]
+            text = {planmod.APPROVED: "Plan approved", planmod.REJECTED: "Plan sent back"}.get(
+                p["status"], "Plan replaced by a newer one")
+            items.append(_event(p["decided_at"], "plan", f"{text} (revision {p['revision']})", p["reject_reason"],
+                                show="result"))
+    for x in db.rows(conn, "SELECT ts, plan_id, task_id, role, attempt, final_model, final_effort, source"
+                           " FROM routing_decisions ORDER BY id DESC LIMIT ?", (lim,)):
+        if x["source"] == "refine":  # no model was chosen
+            items.append(_event(x["ts"], "warn", "Task card is unclear, needs more detail", None, x["plan_id"],
+                                x["task_id"], "problem"))
+            continue
+        who = "Review" if x["role"] == "review" else "Work"
+        items.append(_event(x["ts"], "route", f"{who} assigned to {x['final_model']} · {x['final_effort']} effort", None,
+                            x["plan_id"], x["task_id"]))
+    for r in db.rows(conn, "SELECT plan_id, task_id, role, attempt, agent_type, model, started_at, ended_at, outcome"
+                           " FROM runs ORDER BY id DESC LIMIT ?", (lim,)):
+        name = JOB.get(r["agent_type"] or r["role"], r["agent_type"] or r["role"])
+        again = f" (attempt {r['attempt']})" if (r["attempt"] or 1) > 1 else ""
         if r["started_at"]:
-            items.append({"ts": r["started_at"], "kind": "start", "task_id": r["task_id"],
-                          "text": f"{name} started ({r['model'] or '?'})"})
+            items.append(_event(r["started_at"], "start", f"{name} started{again}", None, r["plan_id"], r["task_id"]))
         if r["ended_at"]:
-            done = r["outcome"] in (None, "finished", "reviewed")
-            items.append({"ts": r["ended_at"], "kind": "end" if done else "warn", "task_id": r["task_id"],
-                          "text": f"{name} finished" if done else f"{name} stopped: {r['outcome']}"})
-    for x in db.rows(conn, "SELECT ts, task_id, attempt, action, reason FROM decisions ORDER BY id DESC LIMIT ?", (lim,)):
-        items.append({"ts": x["ts"], "kind": "decision", "task_id": x["task_id"],
-                      "text": f"attempt {x['attempt']}: {x['action']} — {x['reason']}"})
+            ok = r["outcome"] in (None, "finished", "reviewed")
+            items.append(_event(r["ended_at"], "end" if ok else "warn",
+                                f"{name} finished{again}" if ok else f"{name} stopped early{again}",
+                                None if ok else str(r["outcome"]).replace("_", " "), r["plan_id"], r["task_id"],
+                                "result" if ok else "problem"))
+    for x in db.rows(conn, "SELECT ts, plan_id, task_id, action, reason FROM decisions ORDER BY id DESC LIMIT ?", (lim,)):
+        items.append(_event(x["ts"], "done" if x["action"] == "accept" else "decision",
+                            DECISION.get(x["action"], x["action"]), x["reason"], x["plan_id"], x["task_id"], "result"))
     for a in db.rows(conn, "SELECT ts, level, task_id, message FROM alerts WHERE level IN ('warn','error')"
                            " ORDER BY id DESC LIMIT ?", (lim,)):
-        items.append({"ts": a["ts"], "kind": a["level"], "task_id": a["task_id"], "text": a["message"]})
+        # alerts carry no plan id: they belong to the plan that was current then
+        pid = next((p["plan_id"] for p in reversed(plans) if p["created_at"] <= a["ts"]), None)
+        items.append(_event(a["ts"], a["level"], "Error" if a["level"] == "error" else "Warning",
+                            without_id(a["message"], a["task_id"]), pid, a["task_id"], "problem"))
     items.sort(key=lambda i: i["ts"] or "", reverse=True)
-    return items[:lim]
+    items = items[:lim]
+    current = planmod.current_plan_id(conn)
+    titles = {(t["plan_id"], t["task_id"]): t["title"] for t in db.rows(conn, "SELECT plan_id, task_id, title FROM tasks")}
+    for i in items:
+        i["title"] = titles.get((i["plan_id"], i["task_id"]))
+        # ids start again in each plan and task pages show the current plan only: never link to another plan's task
+        i["linked"] = i["title"] is not None and i["plan_id"] == current
+        i["day"] = _day(i["ts"])
+    return items
 
 
 def nav_badges(conn: sqlite3.Connection) -> dict[str, Any]:

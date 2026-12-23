@@ -5,7 +5,7 @@
 {{ terminal_banner(d.banner, base) }}
 {% if d.open_questions %}<div class="callout">The orchestrator asked you {{ d.open_questions }} question{{ 's' if d.open_questions > 1 }}. <a href="{{ base }}/inbox"><strong>Answer in the inbox</strong></a></div>{% endif %}
 {% if not p %}
-<div class="panel">
+<div class="panel nothing">
   <h1>No plan yet</h1>
   <ol class="steps-guide">
     <li>Open the <a href="{{ base }}/terminal"><strong>Terminal</strong></a> and press <strong>Start harness</strong> (or run <code>harness up</code> in this project folder); it opens Claude Code as the orchestrator.</li>
@@ -14,8 +14,8 @@
   </ol>
 </div>
 <div class="tiles">
-  <div class="tile"><div class="label">Progress</div><div class="value">0/0</div><div class="sub">no tasks yet</div></div>
-  {{ usage_tiles(d.usage, d.budget, cfg.budget) }}
+  <div class="tile prog"><div class="label">Progress</div><div class="value">0/0</div><div class="sub">no tasks yet</div></div>
+  {{ usage_tiles(usage, d.budget, cfg.budget) }}
 </div>
 <div class="board">
   {% for c in d.columns %}
@@ -25,19 +25,21 @@
 </div>
 {% else %}
 {% if p.status == 'proposed' %}
-<div class="callout">New plan revision: <a href="{{ base }}/approval"><strong>review and approve</strong></a> · <code>harness plan approve {{ p.plan_id }}</code></div>
+<div class="callout">A plan is waiting for you. <a href="{{ base }}/approval"><strong>Review and approve it</strong></a></div>
 {% elif p.status == 'rejected' %}
-<div class="callout err">Rejected: {{ p.reject_reason }}</div>
+<div class="callout err">You sent this plan back: {{ p.reject_reason }}</div>
+{% elif d.total and not d.banner and not d.open_questions and not d.counts.attention and not d.budget.stop %}
+<p class="calm muted">{% if d.counts.done == d.total %}All {{ d.total }} tasks are done.{% else %}Nothing needs you right now.{% endif %}</p>
 {% endif %}
 
 <div class="tiles">
-  <div class="tile"><div class="label">Progress</div><div class="value">{{ d.counts.done }}/{{ d.total }}</div>
+  <div class="tile prog"><div class="label">Progress</div><div class="value">{{ d.counts.done }}/{{ d.total }}</div>
     <div class="sub">{{ '%.0f'|format(d.pct_done) }}% of tasks done{% if d.counts.abandoned %} · {{ d.counts.abandoned }} abandoned{% endif %}</div></div>
   <div class="tile"><div class="label">In progress</div><div class="value">{{ d.counts.progress }}</div>
     <div class="sub">{{ d.counts.ready }} ready to start · {{ d.counts.waiting }} waiting</div></div>
   <div class="tile"><div class="label">Needs attention</div><div class="value {{ 'bad' if d.counts.attention else '' }}">{{ d.counts.attention }}</div>
     <div class="sub">failed checks or unclear task cards</div></div>
-  {{ usage_tiles(d.usage, d.budget, cfg.budget) }}
+  {{ usage_tiles(usage, d.budget, cfg.budget) }}
 </div>
 {% if d.budget.stop %}<div class="callout err" style="margin-bottom:16px"><strong>New work is paused:</strong> {{ d.budget.stop }}{% if cfg.budget.mode == 'subscription' and not d.budget.stale %} <button type="button" class="btn" data-allow-usage>Continue past the limit until it resets</button>{% endif %}</div>{% endif %}
 
@@ -53,20 +55,20 @@
     <div class="col-head"><strong>{{ c.title }}</strong><span class="n">{{ c.cards | length }}</span></div>
     <div class="col-cards">
     {% for t in c.cards %}
-    <a class="card {{ 'live' if t.live else '' }} {{ 'attention' if c.key == 'attention' else '' }}" href="{{ base }}/tasks/{{ t.id }}"
+    <a class="card {{ 'live' if t.live else '' }} {{ 'attention' if c.key == 'attention' else '' }}" href="{{ base }}/tasks/{{ t.id }}" data-peek="{{ t.id }}"
        {% if board_moves.get(c.key) %}draggable="true" data-task="{{ t.id }}" data-col="{{ c.key }}" data-status="{{ t.status }}"{% endif %}>
-      <div class="id">{{ t.id }}</div>
       <div class="title">{{ t.title }}</div>
       <div class="row"><span class="chip c-{{ c.key }}">{{ t.label }}</span>
         {% if t.model %}<span class="chip model">{{ t.model }} · {{ t.effort }}</span>{% endif %}</div>
       <div class="row">
-        <span>{{ t.agent }}</span>
+        <span>{{ jobs.get(t.agent, t.agent) }}</span>
         {% if t.attempt > 1 %}<span>attempt {{ t.attempt }}/{{ t.max_attempts }}</span>{% endif %}
-        {% if t.checks %}<span>checks {% if t.checks.passed %}<span class="ok">✓ passed</span>{% else %}<span class="bad">✗ {{ t.checks.failed | length }} failed</span>{% endif %}</span>{% endif %}
+        {% if t.checks %}<span>checks {% if t.checks.passed %}<span class="ok">✓ passed</span>{% elif t.checks.fixing %}<span class="warn">↻ fixing {{ t.checks.failed | join(', ') }}</span>{% else %}<span class="bad">✗ {{ t.checks.failed | length }} failed</span>{% endif %}</span>{% endif %}
         {% if t.review %}<span>review {% if t.review.verdict == 'pass' %}<span class="ok">✓ pass</span>{% else %}<span class="bad">✗ fail</span>{% endif %}</span>{% endif %}
       </div>
-      {% if t.depends_on and c.key == 'waiting' %}<div class="row">after {{ t.depends_on | join(', ') }}</div>{% endif %}
+      {% if t.waiting_for and c.key == 'waiting' %}<div class="row">waiting for {{ t.waiting_for | join(', ') }}</div>{% endif %}
       {% if t.live %}<div class="row">running since {{ t.live.started_at | when }}</div>{% endif %}
+      <div class="id">{{ t.id }}</div>
     </a>
     {% else %}<div class="empty">No tasks</div>{% endfor %}
     </div>
@@ -75,14 +77,14 @@
   {% endfor %}
 </div>
 {% if d.abandoned %}
-<p class="small muted">Abandoned: {% for t in d.abandoned %}<a href="{{ base }}/tasks/{{ t.id }}">{{ t.id }}</a> {{ t.title }}{{ ' · ' if not loop.last }}{% endfor %}</p>
+<p class="small muted">Abandoned: {% for t in d.abandoned %}<a href="{{ base }}/tasks/{{ t.id }}" data-peek="{{ t.id }}">{{ t.title }}</a>{{ ' · ' if not loop.last }}{% endfor %}</p>
 {% endif %}
 {% endif %}
 
 {% if d.alerts %}
 <h2>Recent problems</h2>
 <table><tr><th>When</th><th>Task</th><th>What happened</th></tr>
-{% for a in d.alerts %}<tr><td class="small">{{ a.ts | when }}</td><td>{% if a.task_id %}<a href="{{ base }}/tasks/{{ a.task_id }}">{{ a.task_id }}</a>{% endif %}</td><td class="{{ 'bad' if a.level == 'error' else 'warn' }}">{{ a.message }}</td></tr>{% endfor %}
+{% for a in d.alerts %}<tr><td class="small">{{ a.ts | when }}</td><td>{% if a.task_id %}<a href="{{ base }}/tasks/{{ a.task_id }}" data-peek="{{ a.task_id }}">{{ a.title or a.task_id }}</a>{% endif %}</td><td class="{{ 'bad' if a.level == 'error' else 'warn' }}">{{ a.message }}</td></tr>{% endfor %}
 </table>
 {% endif %}
 {% endif %}

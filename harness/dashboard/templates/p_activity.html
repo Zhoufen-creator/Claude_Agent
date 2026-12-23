@@ -1,10 +1,21 @@
-{% if not events %}<p class="muted">Nothing has happened in this project yet.</p>{% else %}
+{% if not events %}<div class="panel nothing"><p class="muted">Nothing has happened in this project yet.</p></div>{% else %}
+<div class="filters" role="group" aria-label="Show">
+  <button type="button" class="btn" data-filter="all">Everything</button>
+  <button type="button" class="btn" data-filter="result">Results</button>
+  <button type="button" class="btn" data-filter="problem">Problems</button>
+</div>
+<div class="days">
+{% for day, items in events | days %}
+<section class="day"><h2>{{ day }}</h2>
 <ul class="timeline">
-{% for e in events %}
-<li><span class="when">{{ e.ts | when }}</span>
-  <span>{% if e.task_id %}<a href="{{ base }}/tasks/{{ e.task_id }}"><code>{{ e.task_id }}</code></a>{% endif %}</span>
-  <span class="k-{{ e.kind }}">{{ e.text }}</span></li>
+{% for e in items %}
+<li class="ev k-{{ e.kind }} s-{{ e.show }}"><span class="when">{{ e.ts | clock }}</span><span class="dot" aria-hidden="true"></span>
+  <div><strong class="what">{{ e.text }}</strong>{% if e.title %} <span class="on">{% if e.linked %}<a href="{{ base }}/tasks/{{ e.task_id }}" data-peek="{{ e.task_id }}">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}</span>{% elif e.task_id %} <span class="tid">{{ e.task_id }}</span>{% endif %}
+    {% if e.detail %}<div class="why">{{ e.detail }}</div>{% endif %}</div></li>
 {% endfor %}
-</ul>
+</ul></section>
+{% endfor %}
+<p class="muted none">Nothing of this kind yet.</p>
+</div>
 {% endif %}
 <div class="updated">Updated {{ now }}</div>
