@@ -234,12 +234,16 @@ def _force_write(p: Path, dest: str, text: str, old: str) -> list[str]:
         from . import toml_sync
 
         try:
-            text, kept, dropped = toml_sync.rebase(old, text)
+            text, kept, dropped, moved = toml_sync.rebase(old, text)
         except (ValueError, KeyError, TypeError, tomllib.TOMLDecodeError) as e:
             msgs.append(f"could not carry over harness.toml values ({e}); set them again from {dest}.bak")
-            kept, dropped = [], []
+            kept, dropped, moved = [], [], []
         if kept:
             msgs.append(f"  kept project values: {', '.join(kept)}")
+        if moved:
+            new = tomllib.loads(text)
+            msgs.append("  old defaults replaced by the new ones: " + ", ".join(
+                f"{n} = {new[n.rpartition('.')[0]][n.rpartition('.')[2]]}" for n in moved))
         if dropped:
             msgs.append(f"  dropped keys the template no longer has: {', '.join(dropped)}")
         if text == old:

@@ -493,6 +493,25 @@ def test_looser_doc_references(project: Path, cfg, conn, entry: str, inlined: li
 # ---------------------------------------------------------------- config
 
 
+def test_init_force_moves_old_defaults_once(tmp_path: Path) -> None:
+    tpl = config.template_text("harness.toml")
+    now = config.defaults()
+    a, b = tpl.index("[summary.gemini]"), tpl.index("[summary.groq]")
+    old = (tpl[:a] + tpl[b:]).replace('provider = "gemini"', 'provider = "groq"').replace("max_words = 450", "max_words = 300", 1)
+    old = old.replace("risk_review_at_or_above = 1.0", "risk_review_at_or_above = 0.5")  # the owner's own value
+    old = old.replace("complexity_review_at_or_above = 2.4", "complexity_review_at_or_above = 2.0")
+    (tmp_path / "harness.toml").write_text(old, encoding="utf-8")
+    msgs = cli.init_project(tmp_path, force=True)
+    cfg = config.load(tmp_path)
+    assert cfg["summary"]["provider"] == "gemini" and cfg["reports"]["max_words"] == now["reports"]["max_words"]
+    assert cfg["routing"]["complexity_review_at_or_above"] == 2.4 and cfg["routing"]["risk_review_at_or_above"] == 0.5
+    assert any("old defaults replaced" in m and "summary.provider = gemini" in m for m in msgs)
+    f = tmp_path / "harness.toml"  # from now on the same value is a choice
+    f.write_text(f.read_text(encoding="utf-8").replace('provider = "gemini"', 'provider = "groq"'), encoding="utf-8")
+    cli.init_project(tmp_path, force=True)
+    assert config.load(tmp_path)["summary"]["provider"] == "groq"
+
+
 @pytest.mark.parametrize("section,key,value", [
     ("reports", "hard_max_words", 0), ("checks", "reuse_max_age_s", -1), ("checks", "lock_wait_s", "x"), ("checks", "lock_poll_s", 0),
     ("plan", "shared_warn_tasks", 0), ("plan", "chain_warn_share", 1.5), ("git", "timeout_s", 0), ("git", "exclude", "CLAUDE.md"),

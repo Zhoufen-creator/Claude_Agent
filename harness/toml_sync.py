@@ -102,8 +102,32 @@ def set_value(text: str, path: str, value: Any) -> str:
     return new
 
 
-def rebase(user_text: str, template_text: str | None = None) -> tuple[str, list[str], list[str]]:
-    """Return (new text, kept "table.key" overrides, dropped "table.key" keys).
+# Defaults that changed, by a table that came with the change: a file without that table was written before it, so a
+# value equal to the old default is taken as "not chosen" and moves to the new one. Once the table is there, the same
+# value is the owner's choice and stays.
+FORMER_DEFAULTS: dict[str, dict[str, Any]] = {
+    "summary.gemini": {"summary.provider": "groq", "reports.max_words": 300, "routing.risk_review_at_or_above": 0.75,
+                       "routing.complexity_review_at_or_above": 2.0},
+}
+
+
+def _drop_former_defaults(user: dict[str, Any]) -> list[str]:
+    """Remove them from `user`; returns the "table.key" names removed."""
+    out = []
+    for marker, former in FORMER_DEFAULTS.items():
+        table, _, key = marker.rpartition(".")
+        if key in user.get(table, {}):
+            continue
+        for name, old in former.items():
+            t, _, k = name.rpartition(".")
+            if user.get(t, {}).get(k) == old:
+                del user[t][k]
+                out.append(name)
+    return out
+
+
+def rebase(user_text: str, template_text: str | None = None) -> tuple[str, list[str], list[str], list[str]]:
+    """Return (new text, kept "table.key" overrides, dropped "table.key" keys, "table.key" moved to a new default).
 
     Raises ValueError when the result would not load back to the same values; the caller then keeps
     the old file.
@@ -111,6 +135,7 @@ def rebase(user_text: str, template_text: str | None = None) -> tuple[str, list[
     tpl_text = template_text if template_text is not None else config.template_text(config.CONFIG_NAME)
     tpl = tomllib.loads(tpl_text)
     user = tomllib.loads(user_text)
+    moved = _drop_former_defaults(user)
     lines = tpl_text.splitlines()
     kept: list[str] = []
     dropped: list[str] = []
@@ -139,4 +164,4 @@ def rebase(user_text: str, template_text: str | None = None) -> tuple[str, list[
 
     if tomllib.loads(text) != config._merge(tpl, prune(user, tpl)):
         raise ValueError("rebased harness.toml does not match the old values")
-    return text, kept, dropped
+    return text, kept, dropped, moved
