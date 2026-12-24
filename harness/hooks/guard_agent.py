@@ -25,7 +25,7 @@ def deny(reason: str) -> dict[str, Any]:
 
 def _related_running(conn: sqlite3.Connection, cfg: dict[str, Any], pid: str, task_id: str,
                      writers: list[dict[str, Any]]) -> str | None:
-    """A writer may not start while a related writer runs (D-128). Never asks Jev: an unchecked unclear pair is related."""
+    """A writer may not start while a related writer runs (D-131). Never asks Jev: an unchecked unclear pair is related."""
     others = [w["task_id"] for w in writers if w["task_id"] != task_id]
     if not others:
         return None

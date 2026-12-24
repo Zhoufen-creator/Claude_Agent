@@ -409,7 +409,7 @@ def submit_review(conn: sqlite3.Connection, cfg: dict[str, Any], task_id: str, a
 
 
 def get_ready_batch(conn: sqlite3.Connection, cfg: dict[str, Any], jev: JevClient | None = None) -> dict[str, Any]:
-    """Tasks that may be routed and dispatched now (D-128). Unclear pairs go to Jev (cached per plan)."""
+    """Tasks that may be routed and dispatched now (D-131). Unclear pairs go to Jev (cached per plan)."""
     resume.release_unstarted(conn)
     pid, e = _approved_plan(conn)
     if e:

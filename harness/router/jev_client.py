@@ -49,7 +49,7 @@ QUESTIONS_Q1: dict[str, Any] = {
 }
 QUESTION_SETS = {"q1": QUESTIONS_Q1}
 
-# D-128: asked only for pairs of ready tasks that the rules cannot decide. State: {"task": A, "other_task": B}.
+# D-131: asked only for pairs of ready tasks that the rules cannot decide. State: {"task": A, "other_task": B}.
 PAIR_QUESTIONS: dict[str, Any] = {
     "related": {
         "type": "noul",
@@ -164,7 +164,7 @@ class JevClient:
         return JevResult(sig, data.get("answers", {}), latency, data.get("usage"), data.get("model"))
 
     def ask_pair(self, state: dict[str, Any]) -> tuple[float, int]:
-        """Yes/no question on two tasks (D-128): (score of "related" in 0..1, latency in ms)."""
+        """Yes/no question on two tasks (D-131): (score of "related" in 0..1, latency in ms)."""
         data, latency, raw = self._send(state, PAIR_QUESTIONS)
         try:
             score = float(data["answers"]["related"]["noul"])

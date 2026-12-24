@@ -21,7 +21,7 @@ then `GOAL`, `MODE` (initial | replan) and, for replans, `EVIDENCE`.
    exists. Run the skill's checklist before submitting.
 4. Never list protected paths (README.md, docs/**, harness.toml, .mcp.json, .claude/**) in `files`. `files` must name
    every file the task writes: the harness runs tasks in parallel unless their `files` overlap or one depends on
-   the other (D-128), so a missing file can make two tasks run together that should not.
+   the other (D-131), so a missing file can make two tasks run together that should not.
    Plan for tasks that run side by side:
    - Tasks that write the same file run one after another. When many tasks would add to one file (a content list,
      translations, routes), plan one early task that splits it into a file per feature, or let one last task join the

@@ -1,4 +1,4 @@
-"""Which ready tasks may run at the same time (D-128, PARALLEL-PROPOSAL §2).
+"""Which ready tasks may run at the same time (D-131, PARALLEL-PROPOSAL §2).
 
 Two tasks are related when
 - one depends on the other, directly or through a chain of `depends_on` (`dependency`), or

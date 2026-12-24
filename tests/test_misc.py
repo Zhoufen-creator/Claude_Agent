@@ -254,7 +254,7 @@ def test_init_force_overwrites_and_keeps_toml_values(tmp_path: Path) -> None:
     assert cfg["docs"]["paths"] == ["README.md", "docs/", "spec/"]
     assert "plan_weekly_share" not in cfg["budget"]
     text = (tmp_path / "harness.toml").read_text(encoding="utf-8")
-    assert "max_parallel_writers = 1              # D-128" in text
+    assert "max_parallel_writers = 1              # D-131" in text
     assert any("dropped keys" in m and "budget.plan_weekly_share" in m for m in msgs)
     assert all(not m.startswith("updated") for m in cli.init_project(tmp_path, force=True))
 

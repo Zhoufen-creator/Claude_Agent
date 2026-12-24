@@ -1,4 +1,4 @@
-"""Parallel writers (D-128): which ready tasks may run together, with the Jev pair check and its cache.
+"""Parallel writers (D-131): which ready tasks may run together, with the Jev pair check and its cache.
 
 `relation` decides one pair: the rules of `router/conflicts.py` first; an unclear pair uses the cache in
 `pair_relations`, else Jev (`allow_ask=True`, only from `get_ready_batch`). The guard hook calls it with
@@ -108,7 +108,7 @@ def _ask_jev(conn: sqlite3.Connection, cfg: dict[str, Any], pid: str, a: str, b:
 
 
 def batch_for(conn: sqlite3.Connection, cfg: dict[str, Any], pid: str, jev: JevClient | None = None) -> dict[str, Any]:
-    """The tasks that may be routed and dispatched now, plus the held ones and why (D-128)."""
+    """The tasks that may be routed and dispatched now, plus the held ones and why (D-131)."""
     rows, cards, deps = plan_cards(conn, pid)
     running = [r["task_id"] for r in status.running_runs(conn, cfg) if r["role"] == "work"]
     cap = int(cfg["limits"]["max_parallel_writers"])

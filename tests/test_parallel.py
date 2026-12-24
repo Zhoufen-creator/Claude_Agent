@@ -1,4 +1,4 @@
-"""D-128: unrelated ready tasks run in parallel, related ones one after another; Jev judges only unclear pairs.
+"""D-131: unrelated ready tasks run in parallel, related ones one after another; Jev judges only unclear pairs.
 
 Rules (router/conflicts.py), the batch and its Jev cache (batch.py), the guard's pair check, the MCP tool, the
 config keys and the orchestrator template.

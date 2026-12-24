@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-# 2: plans.decided_via (D-125); 3: owner_messages (D-126); 4: pair_relations (D-128); 5: check_results;
+# 2: plans.decided_via (D-125); 3: owner_messages (D-126); 4: pair_relations (D-131); 5: check_results;
 # 6: plan_drafts
 SCHEMA_VERSION = "6"
 
