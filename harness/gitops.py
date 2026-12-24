@@ -1,5 +1,6 @@
-"""Commit an accepted task's files (`[git]`). Only the files its card names go in: other writers may have unfinished
-files in the same working tree. Never raises: a commit that cannot be made is reported, the acceptance stands."""
+"""Running git, and the commit of a task that worked in the project folder (`[git]`). Of that commit only the files its
+card names are part: other writers may have unfinished files in the same working tree. `commit_task` never raises: a
+commit that cannot be made is reported, the acceptance stands. Worktrees: `worktree.py`."""
 
 from __future__ import annotations
 
@@ -18,23 +19,55 @@ class GitError(Exception):
     pass
 
 
-def _git(root: Path, timeout_s: float, *args: str, stdin: bytes = b"") -> str:
-    # literal pathspecs: `src/[id].tsx` is a file name here, not a pattern
-    env = {**os.environ, "GIT_LITERAL_PATHSPECS": "1", "GIT_TERMINAL_PROMPT": "0"}
+# git exports these to its hooks: a harness command started from a hook must not act on that repository's index
+_REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR")
+
+
+def run(root: Path, timeout_s: float, *args: str, stdin: bytes = b"") -> tuple[int, str, str]:
+    """(exit code, stdout, stderr) of one git command. Raises GitError only when git could not run or did not end."""
+    env = {k: v for k, v in os.environ.items() if k not in _REPO_ENV}
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true")
+    if args[0] != "check-ignore":  # it takes file names only, and fails when told so
+        env["GIT_LITERAL_PATHSPECS"] = "1"  # `src/[id].tsx` is a file name here, not a pattern
     try:
         p = subprocess.run(["git", *args], cwd=root, input=stdin, capture_output=True, timeout=timeout_s, env=env)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise GitError(f"git {args[0]}: {e}") from e
-    if p.returncode != 0:
-        msg = (p.stderr + p.stdout).decode("utf-8", errors="replace").strip()
-        raise GitError(f"git {args[0]} failed: {msg}")
-    return p.stdout.decode("utf-8", errors="replace")
+    return p.returncode, p.stdout.decode("utf-8", errors="replace"), p.stderr.decode("utf-8", errors="replace")
+
+
+def git(root: Path, timeout_s: float, *args: str, stdin: bytes = b"") -> str:
+    """The command's stdout; raises GitError with git's own message when it fails."""
+    code, out, err = run(root, timeout_s, *args, stdin=stdin)
+    if code != 0:
+        raise GitError(f"git {args[0]} failed: {(err + out).strip()}")
+    return out
+
+
+def names(text: str) -> list[str]:
+    """The paths of a `-z` listing."""
+    return [x for x in text.split("\0") if x]
+
+
+def ignored(root: Path, timeout_s: float, paths: list[str]) -> set[str]:
+    """Those of `paths` that git ignores."""
+    if not paths:
+        return set()
+    code, out, err = run(root, timeout_s, "check-ignore", "-z", "--stdin", stdin="\0".join(paths).encode("utf-8"))
+    if code not in (0, 1):  # 1: none of them
+        raise GitError(f"git check-ignore failed: {err.strip()}")
+    return set(names(out))
 
 
 def changed_files(root: Path, timeout_s: float) -> list[str]:
     """Uncommitted files (new, changed, deleted, both sides of a rename), relative to the project root."""
-    prefix = _git(root, timeout_s, "rev-parse", "--show-prefix").strip()
-    parts = _git(root, timeout_s, "status", "--porcelain=v1", "-z", "--untracked-files=all").split("\0")
+    prefix = git(root, timeout_s, "rev-parse", "--show-prefix").strip()
+    return [f[len(prefix):] for f in repo_changes(root, timeout_s) if f.startswith(prefix)]
+
+
+def repo_changes(root: Path, timeout_s: float, untracked: bool = True) -> list[str]:
+    """Uncommitted files of the whole repository, relative to its top folder."""
+    parts = git(root, timeout_s, "status", "--porcelain=v1", "-z", f"--untracked-files={'all' if untracked else 'no'}").split("\0")
     out: list[str] = []
     i = 0
     while i < len(parts):
@@ -42,11 +75,10 @@ def changed_files(root: Path, timeout_s: float) -> list[str]:
         i += 1
         if len(entry) < 4:
             continue
-        names = [entry[3:]]
+        out.append(entry[3:])
         if "R" in entry[:2] or "C" in entry[:2]:
-            names.append(parts[i])  # -z: the old name follows as its own field
+            out.append(parts[i])  # -z: the old name follows as its own field
             i += 1
-        out += [n[len(prefix):] for n in names if n.startswith(prefix)]
     return sorted(set(out))
 
 
@@ -73,11 +105,11 @@ def commit_task(root: Path, cfg: dict[str, Any], message: str, files: list[str],
                 # list would mean every file, so deleted ones are left to `commit`, which records them by itself
                 there = [f for f in mine if os.path.lexists(root / f)]
                 if there:
-                    _git(root, g["timeout_s"], "add", *from_stdin, stdin="\0".join(there).encode("utf-8"))
+                    git(root, g["timeout_s"], "add", *from_stdin, stdin="\0".join(there).encode("utf-8"))
                 # only these paths, whatever else is staged
-                _git(root, g["timeout_s"], "commit", "-q", "-m", message, *from_stdin,
+                git(root, g["timeout_s"], "commit", "-q", "-m", message, *from_stdin,
                      stdin="\0".join(mine).encode("utf-8"))
-                out = {"committed": True, "sha": _git(root, g["timeout_s"], "rev-parse", "--short", "HEAD").strip(),
+                out = {"committed": True, "sha": git(root, g["timeout_s"], "rev-parse", "--short", "HEAD").strip(),
                        "files": len(mine)}
             else:
                 out["reason"] = "none of the card's files has uncommitted changes"

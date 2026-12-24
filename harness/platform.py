@@ -85,6 +85,24 @@ def matches_any(path: str, patterns: Iterable[str]) -> bool:
 SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__"}
 
 
+def _may_hold(folder: str, patterns: list[str]) -> bool:
+    """A file below `folder` could match one of the patterns. Without this, a pattern such as `.harness/harness.db*`
+    makes every snapshot read through the task worktrees in `.harness/wt`."""
+    parts = folder.split("/")
+    for pat in patterns:
+        segs = (pat + "**" if pat.endswith("/") else pat).replace("\\", "/").lstrip("/").split("/")
+        for i, part in enumerate(parts):
+            if i >= len(segs) - 1 and segs[-1] != "**":
+                break  # the pattern names files above this depth
+            if i < len(segs) and segs[i] == "**" or i >= len(segs):
+                return True
+            if not _glob_regex(segs[i]).match(part):
+                break
+        else:
+            return True
+    return False
+
+
 def iter_protected_files(root: Path, patterns: list[str], exclude: list[str]) -> Iterable[str]:
     """Yield relative POSIX paths of existing files that match protected patterns (minus exclusions)."""
     tops: set[str] = set()
@@ -103,7 +121,8 @@ def iter_protected_files(root: Path, patterns: list[str], exclude: list[str]) ->
                     yield rel
             elif base.is_dir():
                 for dirpath, dirnames, filenames in os.walk(base):
-                    dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+                    here = to_posix_rel(dirpath, root)
+                    dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and _may_hold(f"{here}/{d}", patterns)]
                     for fn in filenames:
                         rel = to_posix_rel(Path(dirpath) / fn, root)
                         if matches_any(rel, patterns) and not matches_any(rel, exclude):

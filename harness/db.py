@@ -15,13 +15,14 @@ from pathlib import Path
 from typing import Any
 
 # 2: plans.decided_via (D-125); 3: owner_messages (D-126); 4: pair_relations (D-131); 5: check_results;
-# 6: plan_drafts
-SCHEMA_VERSION = "6"
+# 6: plan_drafts; 7: plan_branches, task_branches, runs.worktree, runs.isolation, check_results.tree (D-143, D-144)
+SCHEMA_VERSION = "7"
 
 # Deviations from ARCHITECTURE §9 (reported in reports/M1-report.md):
 #  runs.protected_snapshot  - hashes of protected files at dispatch, used by docs_unchanged
 #  decisions.notes          - decide_task(retry) notes for the next attempt
 #  runs.outcome 'completed' - free agents (planner, Explore) finished
+#  runs.isolation           - 'worktree' when the guard allowed the dispatch with it (reports/M10-report.md)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
@@ -74,7 +75,9 @@ CREATE TABLE IF NOT EXISTS runs (
   input_tokens INTEGER, output_tokens INTEGER,
   cache_read_tokens INTEGER, cache_write_tokens INTEGER,
   outcome TEXT,
-  protected_snapshot TEXT
+  protected_snapshot TEXT,
+  isolation TEXT,                    -- 'worktree': the subagent works in a worktree of its own; NULL: in the project folder
+  worktree TEXT                      -- the work folder of the run, known once the subagent asks for its task
 );
 
 CREATE TABLE IF NOT EXISTS evals (
@@ -126,10 +129,12 @@ CREATE TABLE IF NOT EXISTS pair_relations (
   PRIMARY KEY (plan_id, task_a, task_b)
 );
 CREATE TABLE IF NOT EXISTS check_results (
-  command TEXT PRIMARY KEY,          -- the last pass of each check command; one working tree, so one row is enough
-  fingerprint TEXT NOT NULL,         -- state of the project's files when it passed (checks.tree_fingerprint)
+  tree TEXT NOT NULL,                -- the work folder the check ran in
+  command TEXT NOT NULL,             -- the last pass of each check command in that folder
+  fingerprint TEXT NOT NULL,         -- state of the folder's files when it passed (checks.tree_fingerprint)
   duration_s REAL,
-  ts TEXT NOT NULL
+  ts TEXT NOT NULL,
+  PRIMARY KEY (tree, command)
 );
 CREATE TABLE IF NOT EXISTS plan_drafts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,   -- a refused submission, so that the planner sends only what it fixes
@@ -137,6 +142,20 @@ CREATE TABLE IF NOT EXISTS plan_drafts (
   new_plan INTEGER NOT NULL,
   plan_json TEXT NOT NULL,
   ts TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS plan_branches (
+  plan_id TEXT PRIMARY KEY, base_branch TEXT NOT NULL, base_sha TEXT NOT NULL,
+  branch TEXT NOT NULL, created_at TEXT NOT NULL,
+  final_sha TEXT, final_passed INTEGER, final_json TEXT,   -- final checks and the commit they ran on
+  closed_at TEXT, closed_how TEXT, merged_sha TEXT         -- closed_how: merged | left
+);
+CREATE TABLE IF NOT EXISTS task_branches (
+  plan_id TEXT NOT NULL, task_id TEXT NOT NULL,
+  branch TEXT NOT NULL, base_sha TEXT NOT NULL,            -- the plan branch commit the task last merged
+  worktree TEXT,                                           -- its work folder; NULL when removed
+  landed_sha TEXT, merge_fixes INTEGER NOT NULL DEFAULT 0,
+  failure TEXT,                                            -- conflict | checks
+  failure_json TEXT, PRIMARY KEY (plan_id, task_id)
 );
 """
 
@@ -202,9 +221,16 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
 
 def _migrate(conn: sqlite3.Connection) -> None:
     """Columns added after a database was created (CREATE TABLE IF NOT EXISTS does not add them)."""
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(plans)").fetchall()}
-    if "decided_via" not in cols:
+    def cols(table: str) -> set[str]:
+        return {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+    if "decided_via" not in cols("plans"):
         conn.execute("ALTER TABLE plans ADD COLUMN decided_via TEXT")
+    for name in {"isolation", "worktree"} - cols("runs"):
+        conn.execute(f"ALTER TABLE runs ADD COLUMN {name} TEXT")
+    if "tree" not in cols("check_results"):  # a new primary key; the rows are only a cache of passes
+        conn.execute("DROP TABLE check_results")
+        conn.executescript(SCHEMA)
 
 
 def connect_ro(root: Path, cfg: dict[str, Any]) -> sqlite3.Connection | None:
