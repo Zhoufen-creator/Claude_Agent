@@ -130,7 +130,7 @@ def test_remove_project_needs_login_and_keeps_files(project: Path, cfg, conn, pl
     pin.set_pin(PIN, cfg)
     client = TestClient(create_app(cfg), base_url=BASE, follow_redirects=False)
     pid = pid_of(project)
-    assert 'data-remove="%d"' % pid in client.get("/p/projects").text
+    assert f'data-remove="{pid}"' in client.get("/p/projects").text
     r = client.post(f"/projects/{pid}/remove", json={}, headers=JSON)
     assert r.status_code == 401
     logged_in(client)

@@ -32,7 +32,7 @@ def test_read_payload_decodes_utf8_bytes_not_the_console_code_page() -> None:
     assert hooks._read_payload(io.StringIO(raw)) == raw  # text streams (tests, pipes) still work
 
 
-def test_guard_keeps_vietnamese_prompt_intact(spec: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
+def test_guard_keeps_vietnamese_prompt_intact(spec: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]  # noqa: F811
     routed(conn, spec, cfg, card("T-001", context=["docs/SPEC.md §1"]))
     prompt = dispatch_prompt().replace("Do the work.", VI)
     p = agent_payload(prompt, cwd=str(spec))
@@ -43,7 +43,7 @@ def test_guard_keeps_vietnamese_prompt_intact(spec: Path, cfg, conn) -> None:  #
     assert "Ã" not in new
 
 
-def test_inject_context_false_leaves_the_prompt_alone(spec: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
+def test_inject_context_false_leaves_the_prompt_alone(spec: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]  # noqa: F811
     cfg = copy.deepcopy(cfg)
     cfg["dispatch"]["inject_context"] = False
     routed(conn, spec, cfg, card("T-001", context=["docs/SPEC.md §1"]))
@@ -94,9 +94,8 @@ def test_text_after_handback_wins(tmp_path: Path) -> None:
 
 def test_subagent_stop_saves_handback_report_and_checks_pass(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
     from harness import service
-    from tests.test_flow import REPORT, dispatch, stop
-
     from tests.conftest import make_plan, submit_and_approve
+    from tests.test_flow import REPORT, dispatch, stop
 
     submit_and_approve(conn, project, cfg, make_plan(card("T-001", checks=[])))
     d = service.route_task(conn, project, cfg, "T-001", "work")

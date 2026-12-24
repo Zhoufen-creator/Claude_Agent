@@ -266,8 +266,15 @@ def test_doctor_on_initialised_repo(project: Path) -> None:
     assert by["agents"][0] == "OK", by["agents"]
     assert by["mcp"][0] == "OK"
     assert by["model pins"][0] == "OK"
-    assert by["jev"] == ("OK", "disabled: fallback-only routing")
+    assert by["jev"][0] == "FAIL"
     assert by["state"][0] == "OK", by["state"]
+
+
+def test_doctor_with_jev_off(project: Path) -> None:
+    f = project / "harness.toml"
+    f.write_text(f.read_text(encoding="utf-8").replace("[jev]\nenabled = true", "[jev]\nenabled = false"), encoding="utf-8")
+    by = {name: (lv, msg) for lv, name, msg in doctor.run(project, offline=True).items}
+    assert by["jev"] == ("OK", "disabled: fallback-only routing")
 
 
 def test_doctor_detects_problems(project: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]

@@ -104,6 +104,7 @@ def test_select_with_no_slots_chooses_nothing() -> None:
 
 
 def test_jev_off_serialises_unclear_pairs(project, cfg, conn) -> None:  # type: ignore[no-untyped-def]
+    cfg["jev"]["enabled"] = False
     _plan(conn, project, cfg, card("T-001"), card("T-002"))  # disjoint files, no dependency: unclear
     out = service.get_ready_batch(conn, cfg)
     assert out["batch"] == ["T-001"]  # T-002 is unclear with Jev off, so it counts as related
@@ -232,7 +233,8 @@ def test_guard_writer_cap_is_configurable(project, cfg, conn, monkeypatch) -> No
 
 
 @pytest.mark.parametrize("answer", [{"related": {"noul": 1.5}}, {"related": {}}, {"other": {}}])
-def test_pair_answer_out_of_shape_is_an_invalid_jev_error(cfg, answer) -> None:  # type: ignore[no-untyped-def]
+def test_pair_answer_out_of_shape_is_an_invalid_jev_error(cfg, answer, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    _jev_on(cfg, monkeypatch)
     client = JevClient(cfg, httpx.MockTransport(lambda r: httpx.Response(200, json={"answers": answer})))
     with pytest.raises(JevError) as e:
         client.ask_pair({"task": {}, "other_task": {}})
