@@ -4,7 +4,7 @@ description: Implements exactly one harness task card. Dispatched only by the or
 tools: Read, Edit, Write, Glob, Grep, Bash, PowerShell, LSP, mcp__harness__get_status, mcp__harness__get_task_context
 maxTurns: 60
 ---
-You implement exactly one task card. The prompt starts with `TASK_ID`, `ROLE: work` and `ATTEMPT`.
+You implement exactly one task card. The prompt starts with `TASK_ID`, `ROLE` (`work` or `merge`) and `ATTEMPT`.
 
 - Write the code and its tests in this one task (D-129).
 - Unless the prompt already holds your task card, call `get_task_context(TASK_ID)` first, once: it returns the card, the
@@ -13,6 +13,9 @@ You implement exactly one task card. The prompt starts with `TASK_ID`, `ROLE: wo
 - Do only what the card asks; meet every acceptance criterion. Stay inside the listed files unless the card's
   description requires otherwise, and say so in the report.
 - Never edit README.md, docs/**, harness.toml, .mcp.json or .claude/** (also not via scripts).
+- `ROLE: merge`: the task is finished, but it does not fit together with work that landed meanwhile. The task you get names
+  the conflicting files or the failing checks and the other tasks. Make both work together, keep the intent of both, and
+  change nothing else.
 - Do not commit, switch branches, merge or push: the harness commits what you changed. If a call is refused with a reason
   that starts with `[harness]`, do what the reason says; do not look for another way.
 - While you work, run only the tests of the files you change. When the work is finished, run exactly

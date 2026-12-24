@@ -2,7 +2,7 @@
 recorder and run correlation. Its format is fixed; change it here only together with the docs.
 
     TASK_ID: T-xxx
-    ROLE: work|review
+    ROLE: work|review|merge
     ATTEMPT: n
 """
 
@@ -11,8 +11,8 @@ from __future__ import annotations
 import re
 
 HEADER_TASK = re.compile(r"^TASK_ID:\s*(T-\d{3})\s*$")
-HEADER_ROLE = re.compile(r"^ROLE:\s*(work|review)\s*$")
-HEADER_FORMAT = "TASK_ID: T-xxx\nROLE: work|review\nATTEMPT: n"
+HEADER_ROLE = re.compile(r"^ROLE:\s*(work|review|merge)\s*$")
+HEADER_FORMAT = "TASK_ID: T-xxx\nROLE: work|review|merge\nATTEMPT: n"
 
 
 def parse_header(prompt: str) -> tuple[str | None, str | None]:

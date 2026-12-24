@@ -77,7 +77,7 @@ def build_server(root: Path, channel_on: bool = False, ask_owner_tool: bool = Fa
     @server.tool()
     def get_ready_batch() -> str:
         """Tasks that may start now, already routed: call Agent once per entry of `dispatch`, all in one message, with
-        exactly the values under `agent`. Also `held` tasks with the reason (related to a running or chosen task, or
+        exactly the values under `agent` (merge_fix: true repairs a failed merge). Also `held` tasks with the reason (related to a running or chosen task, or
         no free slot), `running`, and `needs_refinement` with a hint. decide_task returns the same as `next_batch`."""
         return _run(lambda conn, cfg: service.dispatch_batch(conn, root, cfg))
 
@@ -85,8 +85,9 @@ def build_server(root: Path, channel_on: bool = False, ask_owner_tool: bool = Fa
     def decide_task(task_id: str, action: str, reason: str, notes: str | None = None, files: list[str] | None = None,
                     owner_confirmed: bool = False) -> str:
         """Record the decision for a task, with a reason: accept | retry | recheck | refine | abandon.
-        accept: needs passing checks and, when required, a passing review; commits the changed files on the card
-        (files: more paths the report says it changed). retry: a new writer; notes: what it must do differently.
+        accept: needs passing checks and, when required, a passing review; merges the task into the plan's branch, or
+        commits the changed files on the card when it worked in the project folder (files: more paths the report says it
+        changed). merge.landed=false: next_batch holds its merge fix; accept again after that. retry: a new writer; notes: what it must do differently.
         recheck: checks failed for a reason outside the work; runs them again without a new writer
         (owner_confirmed=true only after the owner said a protected-file change is theirs).
         The answer holds `next_batch`, the dispatches that may start now (see get_ready_batch)."""

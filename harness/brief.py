@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from . import checks, db, gitops, resume, status, worktree
+from . import checks, db, gitops, landing, resume, status, worktree
 from . import context as ctx
 
 TOOL = "mcp__harness__get_task_context"
@@ -57,7 +57,7 @@ def _card(t: dict[str, Any], card: dict[str, Any], role: str) -> list[str]:
     if card.get("files"):
         out.append("Files: " + ", ".join(card["files"]))
     cmds = card.get("checks") or []
-    if role == "work":
+    if role in status.WRITER_ROLES:
         out.append(f"Checks, run with `harness check {t['task_id']}`: " + "; ".join(f"`{c}`" for c in cmds) if cmds
                    else "Checks: none on this card")
     return [*out, ""]
@@ -80,7 +80,7 @@ def _notes(conn: sqlite3.Connection, plan_id: str, t: dict[str, Any]) -> list[st
 
 
 def _review(conn: sqlite3.Connection, root: Path, plan_id: str, t: dict[str, Any]) -> list[str]:
-    run = status.last_run(conn, plan_id, t["task_id"], "work", t["attempt"])
+    run = status.last_writer_run(conn, plan_id, t["task_id"], t["attempt"])
     latest: dict[str, dict[str, Any]] = {}
     for e in db.rows(conn, "SELECT name, passed, details_json FROM evals WHERE run_id=? AND kind='check' ORDER BY id",
                      (run["id"] if run else 0,)):
@@ -136,17 +136,39 @@ def _work_folder(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan
                    "delete packages.")
     if gitops.run(work, cfg["git"]["timeout_s"], "diff", "--quiet", f"{ref}...HEAD")[0] != 0:
         out.append(f"The branch already holds work of an earlier run: `git diff {ref}...HEAD` shows it.")
-    return work, [*out, "", *_merge(r)]
+    return work, [*out, "", *_merge(conn, root, cfg, plan_id, t, role)]
 
 
-def _merge(r: dict[str, Any]) -> list[str]:
-    """What a merge of the plan branch into the task's branch left for the worker."""
-    if r["failure"] != worktree.CONFLICT:
+def _merge(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_id: str, t: dict[str, Any], role: str) -> list[str]:
+    """Why the work does not fit on the plan branch, and whose changes it meets there."""
+    why = landing.problem(conn, plan_id, t["task_id"])
+    if why is None:
         return []
-    files = json.loads(r["failure_json"] or "{}").get("files", [])
-    return ["## Merge", "", "Other tasks landed on the plan branch since this one started. Merging them in left conflicts in: "
-            + ", ".join(f"`{f}`" for f in files) + ". Resolve them first: keep what both sides want, and leave no "
-            "`<<<<<<<` or `>>>>>>>` line.", ""]
+    out = ["## Merge", ""]
+    if role == "merge":
+        out += ["This task is finished and was accepted, but it does not fit together with work that landed on the plan branch "
+                "after it started. Your job is only to make both work together; do not redo or extend the task.", ""]
+    files = why.get("files") or []
+    if why["reason"] == worktree.CONFLICT:
+        out += ["The plan branch is being merged into your branch, with conflicts in: " + ", ".join(f"`{f}`" for f in files)
+                + ". Resolve them first: keep what both sides want, and leave no `<<<<<<<` or `>>>>>>>` line. The harness "
+                "commits the merge.", ""]
+    else:
+        out += ["The plan branch is merged into your branch without conflicts, but then these checks fail:", ""]
+        for x in why["failed"]:
+            out += [f"### {x['check']}", "", "```", x["output"], "```", ""]
+    limit = cfg["git"]["list_max"]
+    others = []
+    for o in landing.landed_since(conn, root, cfg, plan_id, t["task_id"]):
+        changed = sorted(landing.files_of(root, cfg, o["landed_sha"]))
+        both = [f for f in changed if f in files] or changed
+        others.append(f"- {o['task_id']} {o['title']}: " + ", ".join(f"`{f}`" for f in both[:limit])
+                      + (" ..." if len(both) > limit else "") + f" (`git show {o['landed_sha'][:12]}`)")
+    if others:
+        out += ["What landed meanwhile; keep the intent of these tasks too:", *others, ""]
+    if role == "merge":
+        out += [f"`harness check {t['task_id']}` also runs the checks of those tasks: all of them must pass.", ""]
+    return out
 
 
 def text(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_id: str, t: dict[str, Any], role: str) -> str:

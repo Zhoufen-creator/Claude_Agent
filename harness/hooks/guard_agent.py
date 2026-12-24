@@ -11,11 +11,13 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from .. import batch, brief, db, resume, status, worktree
+from .. import batch, brief, db, landing, planbranch, resume, status, worktree
 from .. import context as ctx
 from .. import plan as planmod
 from .. import platform as plat
 from .header import HEADER_FORMAT, parse_header
+
+OK_STATUS = {"work": ("ready", "routed"), "review": ("awaiting_decision",), "merge": (landing.MERGE_FAILED,)}
 
 
 def deny(reason: str) -> dict[str, Any]:
@@ -122,7 +124,7 @@ def evaluate(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload:
         reason = _budget_reason(conn, cfg, pid)
         if reason:
             return deny(reason)
-        readers = [r for r in status.running_runs(conn, cfg) if r["role"] != "work"]
+        readers = [r for r in status.running_runs(conn, cfg) if r["role"] not in status.WRITER_ROLES]
         if len(readers) >= limits["max_parallel_readers"]:
             return deny(f"{len(readers)} read-only subagents are running (max_parallel_readers="
                         f"{limits['max_parallel_readers']}); wait for one to finish.")
@@ -156,11 +158,12 @@ def evaluate(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload:
     if t is None:
         return deny(f"{task_id} is not a task of plan {pid}; check get_status.")
     st = t["effective_status"]
-    ok_status = ("ready", "routed") if role == "work" else ("awaiting_decision",)
+    ok_status = OK_STATUS[role]
     if st not in ok_status:
         if resume.has_unstarted(conn, task_id, role):
+            again = "get_ready_batch" if role == "merge" else f"route_task({task_id!r}, {role!r})"
             return deny(f"{task_id} is {st}, but its earlier {role} dispatch has not started a subagent. If Claude Code "
-                        f"refused that Agent call, call route_task({task_id!r}, {role!r}) again: it releases a dispatch "
+                        f"refused that Agent call, call {again} again: it releases a dispatch "
                         "that never started. Then dispatch with the new decision.")
         return deny(f"{task_id} is {st}; a {role} dispatch needs status {' or '.join(ok_status)}.")
 
@@ -178,11 +181,12 @@ def evaluate(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload:
                        " AND consumed_at IS NULL AND source != 'refine' ORDER BY id DESC LIMIT 1",
                  (pid, task_id, role, t["attempt"]))
     if dec is None:
-        return deny(f"no unused routing decision for {task_id} (role={role}, attempt {t['attempt']}): "
-                    f"call route_task({task_id!r}, role={role!r}) first.")
+        first = "get_ready_batch" if role == "merge" else f"route_task({task_id!r}, role={role!r})"
+        return deny(f"no unused routing decision for {task_id} (role={role}, attempt {t['attempt']}): call {first} first.")
 
     # 7. subagent type
-    expected = t["agent"] if role == "work" else cfg["agents"]["reviewer"]
+    writer = role in status.WRITER_ROLES
+    expected = t["agent"] if writer else cfg["agents"]["reviewer"]
     if sub != expected:
         return deny(f"{task_id} ({role}) must be dispatched with subagent_type={expected!r}, not {sub!r}.")
 
@@ -191,7 +195,8 @@ def evaluate(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload:
         return deny(f"route_task decided model={dec['final_model']!r}, effort={dec['final_effort']!r} for {task_id}; "
                     f"dispatch with exactly those values (got model={model!r}, effort={effort!r}). To go higher, call "
                     "route_task again with an override and a reason.")
-    want_iso = worktree.isolation(root, cfg, card) if role == "work" else None
+    # a merge fix is always about a branch, whatever the card or the config say by now
+    want_iso = (worktree.ISOLATION if role == "merge" else worktree.isolation(root, cfg, card)) if writer else None
     got_iso = ti.get("isolation") or None
     if got_iso != want_iso:
         if want_iso:
@@ -202,10 +207,16 @@ def evaluate(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload:
         problem = worktree.setup_problem(root, cfg, [t["agent"]])
         if problem:
             return deny(problem)
+    if writer and cfg["git"]["plan_branch"]:
+        if planbranch.open_row(conn, pid) is None:
+            return deny(f"the branch of plan {pid} has not been made yet: call get_ready_batch first.")
+        off = planbranch.off_branch(conn, root, cfg, pid)
+        if off:
+            return deny(off + ".")
 
     # 9. concurrency
     running = status.running_runs(conn, cfg)
-    if role == "work":
+    if writer:
         writers = status.writers(running)
         cap, why = status.writer_cap(conn, cfg)
         if len(writers) >= cap:
@@ -234,7 +245,7 @@ def evaluate(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload:
         if cur.rowcount != 1:
             return deny(f"the routing decision for {task_id} ({role}) was just used by another dispatch; "
                         "dispatch each task once and check get_status.")
-        if role == "work":
+        if writer:
             # re-check under the write lock: a parallel guard may have opened a writer run meanwhile
             writers = status.writers(status.running_runs(conn, cfg))
             if len(writers) >= cap:
@@ -250,5 +261,5 @@ def evaluate(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload:
             (pid, task_id, role, t["attempt"], dec["id"], session, tool_use_id, sub, model, effort, db.now(),
              "dispatched", snap, want_iso))
         conn.execute("UPDATE tasks SET status=?, updated_at=? WHERE plan_id=? AND task_id=?",
-                     ("running" if role == "work" else "reviewing", db.now(), pid, task_id))
+                     ("running" if writer else "reviewing", db.now(), pid, task_id))
     return None

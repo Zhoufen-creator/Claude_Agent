@@ -32,7 +32,7 @@ from .router import conflicts
 
 ISOLATION = "worktree"  # the Agent tool's `isolation` value, also stored in runs.isolation
 READY_CHECK = "worktree_ready"  # check result of a run whose worktree could not be prepared
-CONFLICT = "conflict"
+CONFLICT, CHECKS = "conflict", "checks"  # task_branches.failure
 # a worktree is kept while the task may still need the folder: to review it, check it again or merge it
 KEEP = ("running", "reviewing", "awaiting_decision", "checks_failed", "merge_failed")
 EXCLUDE_NOTE = "# harness: linked or copied into task worktrees, never committed (D-144)"
@@ -145,7 +145,7 @@ def create(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: d
     if not name or not config.inside(name):
         raise GitError(f"unusable worktree name {name!r}")
     # the session id keeps the owner's own `claude --worktree`, started while a writer is on its way, out of this
-    if not (active(cfg) and _waiting(conn, payload.get("session_id") or "unknown")):
+    if not _waiting(conn, payload.get("session_id") or "unknown"):
         return _create_default(root, cfg, name)
     pid = planmod.current_plan_id(conn)
     assert pid
@@ -283,8 +283,7 @@ def _bind(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], run: dict[s
             conn.execute("UPDATE task_branches SET base_sha=? WHERE plan_id=? AND task_id=?", (tip, pid, tid))
         conn.execute("UPDATE task_branches SET worktree=? WHERE plan_id=? AND task_id=?", (work.as_posix(), pid, tid))
         if left:
-            conn.execute("UPDATE task_branches SET failure=?, failure_json=? WHERE plan_id=? AND task_id=?",
-                         (CONFLICT, json.dumps({"files": left}), pid, tid))
+            set_failure(conn, pid, tid, CONFLICT, {"files": left})
     prepare(root, cfg, work)
     conn.execute("UPDATE runs SET worktree=? WHERE id=?", (work.as_posix(), run["id"]))
 
@@ -412,7 +411,6 @@ def _setup(cfg: dict[str, Any], work: Path) -> None:
 class Saved:
     sha: str  # the task branch after it
     protected: list[str] = field(default_factory=list)  # uncommitted edits of protected files, undone
-    unresolved: list[str] = field(default_factory=list)  # files with conflict markers left in them
 
 
 _MARKERS = re.compile(rb"^<{7} .*?^>{7} ", re.M | re.S)
@@ -434,9 +432,11 @@ def unresolved(conn: sqlite3.Connection, plan_id: str, task_id: str, work: Path)
     return [f for f in json.loads(r["failure_json"] or "{}").get("files", []) if has_markers(top / f)]
 
 
-def resolved(conn: sqlite3.Connection, plan_id: str, task_id: str) -> None:
-    conn.execute("UPDATE task_branches SET failure=NULL, failure_json=NULL WHERE plan_id=? AND task_id=? AND failure=?",
-                 (plan_id, task_id, CONFLICT))
+def set_failure(conn: sqlite3.Connection, plan_id: str, task_id: str, failure: str | None,
+                details: dict[str, Any] | None = None) -> None:
+    """Why the task's last merge did not work out (`conflict` | `checks`), or None."""
+    conn.execute("UPDATE task_branches SET failure=?, failure_json=? WHERE plan_id=? AND task_id=?",
+                 (failure, json.dumps(details) if details else None, plan_id, task_id))
 
 
 def commit_work(root: Path, cfg: dict[str, Any], work: Path, branch: str, ref: str, message: str) -> Saved:
@@ -469,7 +469,6 @@ def commit_work(root: Path, cfg: dict[str, Any], work: Path, branch: str, ref: s
         rel = inner(f)
         return rel is not None and plat.matches_any(rel, cfg["protect"]["paths"])
 
-    marked = [f for f in names(git(top, t, "diff", "--name-only", "--diff-filter=U", "-z")) if has_markers(top / f)]
     git(top, t, "add", "-A")
     merging = gitops.run(top, t, "rev-parse", "-q", "--verify", "MERGE_HEAD")[0] == 0
     # during a merge the plan's side counts for files the task may not change: the owner's own edits arrive that way
@@ -480,7 +479,7 @@ def commit_work(root: Path, cfg: dict[str, Any], work: Path, branch: str, ref: s
     _undo(top, t, base, [(s, f) for s, f in _staged(top, t, base) if kept_out(f)], is_ours)
     if merging or gitops.run(top, t, "diff", "--cached", "--quiet")[0] != 0:
         git(top, t, "commit", "-q", "--no-verify", "--allow-empty", "-m", message)
-    return Saved(git(top, t, "rev-parse", "HEAD").strip(), sorted(f for _, f in edits), sorted(marked))
+    return Saved(git(top, t, "rev-parse", "HEAD").strip(), sorted(f for _, f in edits))
 
 
 def _staged(top: Path, timeout_s: float, against: str) -> list[tuple[str, str]]:

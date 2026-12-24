@@ -359,7 +359,7 @@ def cmd_trim(args: argparse.Namespace) -> int:
 def cmd_check(args: argparse.Namespace) -> int:
     """Run a task card's checks as the subagent-stop hook will. A pass is kept, so the hook (and a reviewer) does not
     run the check again while no file changes."""
-    from . import checks, db, status, worktree
+    from . import checks, db, landing, status, worktree
     from . import plan as planmod
 
     root = _root(args)
@@ -371,11 +371,14 @@ def cmd_check(args: argparse.Namespace) -> int:
         if t is None:
             print(f"{args.task_id} is not a task of the current plan", file=sys.stderr)
             return 2
-        cmds = list(json.loads(t["card_json"]).get("checks") or [])
+        assert pid
+        card = json.loads(t["card_json"])
+        run = db.one(conn, "SELECT * FROM runs WHERE plan_id=? AND task_id=? AND role='merge' AND ended_at IS NULL"
+                           " ORDER BY id DESC LIMIT 1", (pid, args.task_id))
+        cmds = landing.commands(conn, root, cfg, run, card) if run else list(card.get("checks") or [])
         if not cmds:
             print(f"{args.task_id} has no checks on its card")
             return 0
-        assert pid
         # the task's own worktree, also when the command was typed in another folder
         work = worktree.folder(conn, root, pid, args.task_id) or config.work_folder(Path.cwd(), root)
         results = checks.run_task_checks(root, cfg, cmds, conn, fresh=args.fresh, work=work)

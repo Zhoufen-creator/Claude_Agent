@@ -30,7 +30,9 @@ or .claude/**.
    Never poll for approval. Continue when a harness channel event arrives or the owner writes in the terminal,
    then call `get_status`: `approved` → step 3; `rejected` → re-dispatch the planner with `MODE: replan` and the
    owner's reason as `EVIDENCE` (it holds the per-task comments).
-3. Call `get_ready_batch`, then loop until it reports `plan_finished` or nothing is running and nothing can start:
+3. Call `get_ready_batch`, then loop until it reports `plan_finished` or nothing is running and nothing can start. When
+   it answers with an `error` (e.g. `dirty_tree`, `no_commit`, `previous_plan_open`), nothing was started: give the owner
+   its message and **end your turn**. Then:
    1. Dispatch every entry of `dispatch`: one `Agent` call each, all in one message so that they run in parallel, with
       exactly the `subagent_type`, `model`, `effort`, `isolation` (when it is there) and `prompt` under `agent`. Remember
       its `review_required`.
@@ -41,11 +43,13 @@ or .claude/**.
       architecture decision, ask the owner instead.
    3. When a writer reports back and its task has `review_required`, call `route_task(task_id, "review")` and dispatch
       the returned `dispatch`. If it answers `blocked` because the checks did not pass, go to 3.5.
-   4. When the report (and the review, if any) is good: `decide_task(task_id, "accept", reason)`. If the report names
-      changed files that are not on the card, pass them in `files`. The harness commits the task and returns
-      `next_batch`: go to 3.1 with it, in the same turn. Only when `commit.error` is set, commit yourself:
-      `git add -- <its files>`, then `git commit -m "T-xxx: <title>"`; never `git add -A` or `git commit -a`, because
-      other running tasks have uncommitted files in the same tree.
+   4. When the report (and the review, if any) is good: `decide_task(task_id, "accept", reason)`. The harness merges the
+      task into the plan's branch, or commits it when it worked in the project folder (then pass changed files that are
+      not on the card in `files`), and returns `next_batch`: go to 3.1 with it, in the same turn. If `merge.not_on_card` names files
+      that are not part of the work (caches, logs), tell the owner to add them to `.gitignore`. Only when `commit.error`
+      is set, commit yourself: `git add -- <its files>`, then `git commit -m "T-xxx: <title>"`,
+      never `git add -A` or `git commit -a`. On the errors `folder_dirty` and `branch_changed` nothing changed: ask the owner to do what the
+      message says, then accept again.
    5. When the checks failed (`get_status(task_ids=[...])` shows which), decide first whether the work caused it:
       - Not the work: another task's unfinished file, a clash of two test runs, a timeout on a busy machine, the form of
         the report, or a protected file the owner changed. `decide_task(task_id, "recheck", reason)` runs the checks
@@ -54,6 +58,10 @@ or .claude/**.
       - The work: `retry`, with `notes` that say what to do differently (the next subagent reads them). When the review
         fails, `retry` the same way.
    6. Tasks in `held` wait; every `decide_task` answer looks at them again.
+   7. `merge.landed: false` (status `merge_failed`): the task does not fit together with work that landed before it. You need
+      nothing extra: its merge fix is an entry of `next_batch` with `merge_fix: true`. When the fix reports back with passing
+      checks, `accept` the task again. When `held` says its merge fixes are used up, ask the owner. Never run `git switch`,
+      `git merge` or `git push` yourself.
    Do not call `get_status` in this loop except where a step says so: the answers above already hold what you need.
 4. When a task hits `max_attempts` or results show the plan is wrong, dispatch the planner with `MODE: replan`
    and the evidence (new revision → owner approval).
@@ -88,4 +96,5 @@ fetch its task with `get_task_context`. Do not add the card, docs, rules or note
 card, the doc sections it names, your `retry` notes and, for a reviewer, the report and the check results.
 
 If Claude Code refuses an `Agent` call (auto mode, a permission rule), no subagent starts. Call `route_task` for
-that task and role again: it releases the dispatch that never started, then dispatch what it returns.
+that task and role again: it releases the dispatch that never started, then dispatch what it returns. For a merge fix call
+`get_ready_batch` instead.

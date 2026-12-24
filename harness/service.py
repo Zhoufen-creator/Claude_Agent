@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import batch, brief, checks, db, gitops, landing, owner, resume, status, worktree
+from . import batch, brief, checks, db, gitops, landing, owner, planbranch, resume, status, worktree
 from . import plan as planmod
 from .router import fallback, policy
 from .router.jev_client import JevClient, JevError, build_state
@@ -78,7 +78,9 @@ def get_task_context(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], 
     t = status.task(conn, pid, task_id)
     if t is None:
         return err("unknown_task", f"{task_id} is not in plan {pid}")
-    role = "review" if t["effective_status"] == "reviewing" else "work"
+    run = db.one(conn, "SELECT role FROM runs WHERE plan_id=? AND task_id=? AND ended_at IS NULL ORDER BY id DESC LIMIT 1",
+                 (pid, task_id))
+    role = "review" if t["effective_status"] == "reviewing" else "merge" if run and run["role"] == "merge" else "work"
     return {"task_id": task_id, "role": role, "context": brief.text(conn, root, cfg, pid, t, role)}
 
 
@@ -164,7 +166,7 @@ def route_task(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], task_i
     else:
         if t["effective_status"] != "awaiting_decision":
             return err("blocked", f"{task_id} is {t['effective_status']}; review is routed after the writer's checks pass")
-        wrun = status.last_run(conn, pid, task_id, "work", attempt)
+        wrun = status.last_writer_run(conn, pid, task_id, attempt)
         if not wrun or wrun["outcome"] != "checks_passed":
             return err("blocked", f"{task_id} attempt {attempt} has no run with passing checks to review")
         d = policy.decide_review(wrun["model"], card, cfg, ov)
@@ -265,9 +267,13 @@ def decide_task(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], task_
             if "error" in landed or not landed["merge"]["landed"]:
                 planmod.export(conn, root)
                 return landed
+        elif cfg["git"]["commit_on_accept"]:
+            off = planbranch.off_branch(conn, root, cfg, pid)
+            if off:
+                return err("branch_changed", f"{task_id} was not accepted: {off}, then accept it again")
         new_status = "done"
     elif action == "retry":
-        if st not in ("awaiting_decision", "checks_failed"):
+        if st not in ("awaiting_decision", "checks_failed", landing.MERGE_FAILED):
             return err("blocked", f"{task_id} is {st}; retry applies after a finished attempt")
         if attempt + 1 > cfg["routing"]["max_attempts"]:
             return err("blocked", f"{task_id} reached max_attempts ({cfg['routing']['max_attempts']}); refine it with the "
@@ -282,6 +288,8 @@ def decide_task(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], task_
                      (pid, task_id, attempt, action, reason, db.now(), notes))
         conn.execute("UPDATE tasks SET status=?, attempt=?, updated_at=? WHERE plan_id=? AND task_id=?",
                      (new_status, new_attempt, db.now(), pid, task_id))
+        if new_attempt != attempt:  # a new attempt may use its own merge fixes
+            conn.execute("UPDATE task_branches SET merge_fixes=0 WHERE plan_id=? AND task_id=?", (pid, task_id))
     planmod.export(conn, root)
     out: dict[str, Any] = {"task_id": task_id, "status": new_status, "attempt": new_attempt, **landed}
     if action == "accept" and not landed:
@@ -297,9 +305,9 @@ def _recheck(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], pid: str
     """Run the checks of a failed attempt again, with no new writer: for failures the work did not cause (another
     writer's half-finished file, a busy machine, the owner's own edit of a protected file, the report's form). The
     attempt stays the same, so the model is not escalated either."""
-    task_id, attempt = t["task_id"], t["attempt"]
-    run = status.last_run(conn, pid, task_id, "work", attempt)
-    if t["effective_status"] != "checks_failed" or not run or run["outcome"] != "checks_failed":
+    task_id, attempt, failed_status = t["task_id"], t["attempt"], t["effective_status"]
+    run = status.last_writer_run(conn, pid, task_id, attempt)
+    if failed_status not in ("checks_failed", landing.MERGE_FAILED) or not run or run["outcome"] != "checks_failed":
         return err("blocked", f"{task_id} is {t['effective_status']}; recheck applies to an attempt whose checks failed")
     failed = (status.check_summary(conn, run["id"]) or {}).get("failed", [])
     if "docs_unchanged" in failed and not owner_confirmed:
@@ -310,13 +318,13 @@ def _recheck(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], pid: str
                    "changes are theirs; only after they say so, send owner_confirmed=true. Otherwise retry", changes)
     if worktree.READY_CHECK in failed:
         return err("blocked", f"no work was done on {task_id}: its worktree could not be prepared. Retry it, or ask the owner")
-    last = status.last_writer_run(conn, pid, task_id, t["attempt"])
     try:
-        in_worktree = last is not None and last["isolation"] == worktree.ISOLATION
-        work = worktree.ensure(conn, root, cfg, pid, task_id) if in_worktree else None
+        work = worktree.ensure(conn, root, cfg, pid, task_id) if run["isolation"] == worktree.ISOLATION else None
     except (worktree.PrepareError, gitops.GitError, OSError) as e:
         return err("blocked", f"the worktree of {task_id} could not be made again: {e}")
-    results = checks.run_task_checks(root, cfg, list(json.loads(t["card_json"]).get("checks") or []), conn, work=work)
+    if work is not None and worktree.unresolved(conn, pid, task_id, work):
+        return err("blocked", f"{task_id} still has merge conflicts; its checks cannot pass")
+    results = checks.run_task_checks(root, cfg, landing.commands(conn, root, cfg, run, json.loads(t["card_json"])), conn, work=work)
     ok = all(r.passed for r in results)
     for name in ("docs_unchanged", "report_valid"):  # not run again: set aside, and the record says why
         if ok and name in failed:
@@ -324,7 +332,7 @@ def _recheck(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], pid: str
                                               details={"owner_confirmed": owner_confirmed}))
     with db.tx(conn):
         now_status = db.one(conn, "SELECT status, attempt FROM tasks WHERE plan_id=? AND task_id=?", (pid, task_id))
-        if not now_status or (now_status["status"], now_status["attempt"]) != ("checks_failed", attempt):
+        if not now_status or (now_status["status"], now_status["attempt"]) != (failed_status, attempt):
             return err("blocked", f"{task_id} changed while its checks ran; call get_status")
         for r in results:
             conn.execute("INSERT INTO evals(run_id, kind, name, passed, details_json, ts) VALUES (?,?,?,?,?,?)",
@@ -337,7 +345,7 @@ def _recheck(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], pid: str
                          (db.now(), pid, task_id))
     planmod.export(conn, root)
     if not ok:
-        return {"task_id": task_id, "status": "checks_failed", "attempt": attempt,
+        return {"task_id": task_id, "status": failed_status, "attempt": attempt,
                 "failed": [{"check": r.name, "output": checks.tail(r.output, cfg["checks"]["feedback_lines"])}
                            for r in results if not r.passed]}
     needs_review = status.review_required(conn, pid, t) and not status.review_verdict(conn, pid, task_id, attempt)
@@ -364,6 +372,8 @@ def decide_and_continue(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any
         out["commit"] = gitops.commit_task(root, cfg, f"{task_id}: {t['title']}",
                                            [*(json.loads(t["card_json"]).get("files") or []), *(files or [])], others)
         out.pop("next", None)
+        if out["commit"].get("committed") and worktree.active(cfg):
+            landing.record_alone(conn, root, cfg, pid, task_id, out["commit"]["sha"])
     out["next_batch"] = dispatch_batch(conn, root, cfg, jev)
     return out
 
@@ -457,12 +467,17 @@ def dispatch_batch(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], je
             worktree.tidy(conn, root, cfg)
         except (gitops.GitError, OSError) as e:
             db.add_alert(conn, "warn", "worktree_kept", f"old task worktrees were not removed: {e}")
+        if planmod.plan_open(conn, pid):
+            not_started = planbranch.start(conn, root, cfg, pid)
+            if not_started:
+                return not_started
         b = status.budget(conn, cfg, pid)
         if b["stop"]:  # the guard would deny every dispatch: do not route, say why
             return {"dispatch": [], "usage_stop": b["stop"]}
         ready = get_ready_batch(conn, root, cfg, jev)
         batch_tasks = [t for t in status.tasks(conn, pid) if t["task_id"] in ready["batch"]]
-        if any(worktree.isolation(root, cfg, json.loads(t["card_json"])) for t in batch_tasks):
+        if any(t["task_id"] in ready["merge_fixes"] or worktree.isolation(root, cfg, json.loads(t["card_json"]))
+               for t in batch_tasks):
             problem = worktree.setup_problem(root, cfg, sorted({t["agent"] for t in batch_tasks}))
             if problem:
                 return err("worktree_setup", problem)
@@ -470,6 +485,9 @@ def dispatch_batch(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], je
         for task_id in ready["batch"]:
             t = status.task(conn, pid, task_id)
             assert t is not None
+            if task_id in ready["merge_fixes"]:
+                out["dispatch"].append(_merge_fix(conn, root, cfg, pid, t))
+                continue
             dec = _unused_decision(conn, pid, t)
             if dec is not None:
                 needs_review = _wants_review(dec, t)
@@ -495,6 +513,23 @@ def dispatch_batch(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], je
         if not planmod.plan_open(conn, pid):
             out["plan_finished"] = True
         return out
+
+
+def _merge_fix(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], pid: str, t: dict[str, Any]) -> dict[str, Any]:
+    """The dispatch entry that repairs a failed merge: the same model and effort as the work it repairs (D-145)."""
+    tid, attempt = t["task_id"], t["attempt"]
+    dec = db.one(conn, "SELECT final_model, final_effort FROM routing_decisions WHERE plan_id=? AND task_id=? AND role='merge'"
+                       " AND attempt=? AND consumed_at IS NULL ORDER BY id DESC LIMIT 1", (pid, tid, attempt))
+    if dec is None:
+        run = status.last_writer_run(conn, pid, tid, attempt)
+        assert run is not None  # a task gets to merge_failed only through a run of this attempt
+        dec = {"final_model": run["model"], "final_effort": run["effort"]}
+        conn.execute("INSERT INTO routing_decisions(plan_id, task_id, role, attempt, ts, source, computed_model, computed_effort,"
+                     " final_model, final_effort, review_required) VALUES (?,?,'merge',?,?,'policy',?,?,?,?,0)",
+                     (pid, tid, attempt, db.now(), run["model"], run["effort"], run["model"], run["effort"]))
+    return {"task_id": tid, "merge_fix": True, "review_required": False,
+            "agent": {"subagent_type": t["agent"], "model": dec["final_model"], "effort": dec["final_effort"],
+                      "isolation": worktree.ISOLATION, "prompt": brief.prompt(conn, root, cfg, pid, t, "merge", t["agent"])}}
 
 
 def _wants_review(dec: dict[str, Any], t: dict[str, Any]) -> bool:

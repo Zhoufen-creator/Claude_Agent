@@ -14,7 +14,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from . import db, status, worktree
+from . import db, landing, status, worktree
 from .router import conflicts
 from .router.jev_client import JevClient, JevError, JevNoKey, build_state
 
@@ -119,7 +119,10 @@ def batch_for(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], pid: st
     rows, cards, deps = plan_cards(conn, pid)
     running = [r["task_id"] for r in status.writers(status.running_runs(conn, cfg))]
     cap, why = status.writer_cap(conn, cfg)
-    candidates = [r["task_id"] for r in rows if r["effective_status"] in ("ready", "routed")]
+    # merge fixes first: finished work lands before new work starts
+    unmerged = [r["task_id"] for r in rows if r["effective_status"] == landing.MERGE_FAILED]
+    fixes = [tid for tid in unmerged if landing.fixable(conn, cfg, pid, tid)]
+    candidates = fixes + [r["task_id"] for r in rows if r["effective_status"] in ("ready", "routed")]
     alone = worktree.alone(root, cfg, {tid: cards[tid] for tid in {*candidates, *running} if tid in cards})
 
     def related(a: str, b: str) -> tuple[bool, str]:
@@ -127,4 +130,7 @@ def batch_for(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], pid: st
 
     chosen, held = conflicts.select(candidates, running, cap - len(running), related, why)
     return {"plan_id": pid, "max_parallel_writers": cap, "running": running, "batch": chosen,
-            "held": [{"task_id": h.task_id, "reason": h.reason} for h in held]}
+            "merge_fixes": [tid for tid in chosen if tid in fixes],
+            "held": [{"task_id": h.task_id, "reason": h.reason} for h in held]
+            + [{"task_id": tid, "reason": "still cannot be merged after git.max_merge_fixes merge fixes: ask the owner whether to "
+                                          "retry (a new attempt) or abandon it"} for tid in unmerged if tid not in fixes]}

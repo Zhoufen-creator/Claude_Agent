@@ -131,8 +131,9 @@ def docs_unchanged(root: Path, snapshot_json: str | None, cfg: dict[str, Any]) -
     return CheckResult("docs_unchanged", True, "passed", "")
 
 
-def report_path(root: Path, task_id: str, attempt: int) -> Path:
-    return root / ".harness" / "runs" / task_id / f"a{attempt}" / "report.md"
+def report_path(root: Path, task_id: str, attempt: int, role: str = "work") -> Path:
+    """A merge fix reports beside the writer: a reviewer judges the writer's report."""
+    return root / ".harness" / "runs" / task_id / f"a{attempt}" / ("merge.md" if role == "merge" else "report.md")
 
 
 # Report format fixed by ARCHITECTURE §8.3 / D-011 (a format contract like the TASK_ID header, not a threshold).
@@ -159,11 +160,11 @@ def missing_sections(body: str) -> list[str]:
     return missing
 
 
-def report_valid(root: Path, cfg: dict[str, Any], task_id: str, attempt: int) -> CheckResult:
+def report_valid(root: Path, cfg: dict[str, Any], task_id: str, attempt: int, role: str = "work") -> CheckResult:
     """Saved report is non-empty and has the four sections (ARCHITECTURE §7.4). A report over reports.max_words is
     accepted with a note; only one over reports.hard_max_words is sent back: a fix round for a few words too many
     costs more than reading them."""
-    p = report_path(root, task_id, attempt)
+    p = report_path(root, task_id, attempt, role)
     rel = plat.to_posix_rel(p, root)
     max_words = int(cfg["reports"]["max_words"])
     hard_max = max(max_words, int(cfg["reports"]["hard_max_words"]))

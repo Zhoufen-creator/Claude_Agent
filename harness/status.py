@@ -305,7 +305,7 @@ def get_status(conn: sqlite3.Connection, cfg: dict[str, Any], verbose: bool = Fa
         st = t["effective_status"]
         counts[st] = counts.get(st, 0) + 1
         d = last_decision(conn, pid, t["task_id"])
-        run = last_run(conn, pid, t["task_id"], "work", t["attempt"])
+        run = last_writer_run(conn, pid, t["task_id"], t["attempt"])
         item: dict[str, Any] = {
             "id": t["task_id"], "title": t["title"], "status": st, "attempt": t["attempt"], "agent": t["agent"],
             "last_decision": {"model": d["final_model"], "effort": d["final_effort"], "source": d["source"]} if d else None,

@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from .. import checks, db, gitops, worktree
+from .. import checks, db, gitops, landing, worktree
 from .. import platform as plat
 from .correlate import find_run
 from .record import record
@@ -33,6 +33,14 @@ def _finish(conn: sqlite3.Connection, run_id: int, outcome: str) -> None:
 def _set_task(conn: sqlite3.Connection, run: dict[str, Any], st: str) -> None:
     conn.execute("UPDATE tasks SET status=?, updated_at=? WHERE plan_id=? AND task_id=?",
                  (st, db.now(), run["plan_id"], run["task_id"]))
+
+
+def _end_writer(conn: sqlite3.Connection, run: dict[str, Any], outcome: str, st: str) -> None:
+    _finish(conn, run["id"], outcome)
+    _set_task(conn, run, st)
+    if run["role"] == "merge":  # counted here: an interrupted merge fix is not used up
+        conn.execute("UPDATE task_branches SET merge_fixes=merge_fixes+1 WHERE plan_id=? AND task_id=?",
+                     (run["plan_id"], run["task_id"]))
 
 
 def handle(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -90,16 +98,17 @@ def handle(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: d
     if run["isolation"] == worktree.ISOLATION and not run["worktree"]:
         results.append(_no_worktree(conn, run))
     else:
-        results.append(checks.report_valid(root, cfg, run["task_id"], run["attempt"]))
+        results.append(checks.report_valid(root, cfg, run["task_id"], run["attempt"], run["role"]))
         if work != root:
             results += _conflicts_left(conn, run, work)
         if docs.passed and all(r.name != RESOLVED for r in results):
-            results.extend(checks.run_task_checks(root, cfg, list(card.get("checks", [])), conn, work=work))
+            results.extend(checks.run_task_checks(root, cfg, landing.commands(conn, root, cfg, run, card), conn, work=work))
     failed = [r for r in results if not r.passed]
     hopeless = not docs.passed or any(r.name == worktree.READY_CHECK and r.status == "error" for r in failed)
     if work != root and (not failed or hopeless or run["fix_rounds"] >= c["max_fix_rounds"]):
         _save_work(conn, root, cfg, run)
 
+    failed_status = landing.MERGE_FAILED if run["role"] == "merge" else "checks_failed"
     with db.tx(conn):
         for r in results:
             conn.execute("INSERT INTO evals(run_id, kind, name, passed, details_json, ts) VALUES (?,?,?,?,?,?)",
@@ -107,23 +116,24 @@ def handle(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: d
         fresh = db.one(conn, "SELECT fix_rounds FROM runs WHERE id=?", (run["id"],))
         fix_round = fresh["fix_rounds"] if fresh else 0
         if not failed:
-            _finish(conn, run["id"], "checks_passed")
-            _set_task(conn, run, "awaiting_decision")
+            _end_writer(conn, run, "checks_passed", "awaiting_decision")
+            worktree.set_failure(conn, run["plan_id"], run["task_id"], None)
             return None
         if not docs.passed:
             # protected-path violation: never retried by fix rounds
-            _finish(conn, run["id"], "checks_failed")
-            _set_task(conn, run, "checks_failed")
+            _end_writer(conn, run, "checks_failed", failed_status)
             db.add_alert(conn, "error", "protected_path_violation", f"{run['task_id']}: {docs.output}", run["task_id"])
             return None
         if fix_round < c["max_fix_rounds"] and not hopeless:
             conn.execute("UPDATE runs SET fix_rounds=? WHERE id=?", (fix_round + 1, run["id"]))
             return {"decision": "block", "reason": _feedback(failed, fix_round + 1, c)}
-        _finish(conn, run["id"], "checks_failed")
-        _set_task(conn, run, "checks_failed")
+        _end_writer(conn, run, "checks_failed", failed_status)
+        if run["role"] == "merge" and not worktree.unresolved(conn, run["plan_id"], run["task_id"], work):
+            worktree.set_failure(conn, run["plan_id"], run["task_id"], worktree.CHECKS, landing.failures(failed, cfg))
         if not hopeless:  # else the reason has its own alert
-            db.add_alert(conn, "warn", "checks_failed",
-                         f"{run['task_id']} attempt {run['attempt']}: checks still failing after {c['max_fix_rounds']} fix "
+            db.add_alert(conn, "warn", failed_status,
+                         f"{run['task_id']} attempt {run['attempt']}: "
+                         f"{'merge fix: ' if run['role'] == 'merge' else ''}checks still failing after {c['max_fix_rounds']} fix "
                          f"rounds ({', '.join(r.name for r in failed)})", run["task_id"])
         return None
 
@@ -156,13 +166,10 @@ def _conflicts_left(conn: sqlite3.Connection, run: dict[str, Any], work: Path) -
 def _save_work(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], run: dict[str, Any]) -> None:
     """Commit the writer's work to its task branch. A problem does not undo the run: accepting the task tries again."""
     try:
-        saved = worktree.save(conn, root, cfg, run["plan_id"], run["task_id"])
+        worktree.save(conn, root, cfg, run["plan_id"], run["task_id"])
     except (gitops.GitError, OSError) as e:
         db.add_alert(conn, "error", "work_not_committed", f"{run['task_id']}: its changes could not be committed to its "
                                                           f"branch: {e}", run["task_id"])
-        return
-    if saved and not saved.unresolved:
-        worktree.resolved(conn, run["plan_id"], run["task_id"])
 
 
 def recorded_handback(conn: sqlite3.Connection | None, agent_id: str | None) -> str | None:
@@ -193,7 +200,7 @@ def save_report(root: Path, run: dict[str, Any], payload: dict[str, Any],
     Each stop overwrites the file, so the reply after the last fix round wins. Only writer runs are saved: a
     reviewer shares the task/attempt path and would overwrite the report it judged.
     """
-    path = checks.report_path(root, run["task_id"], run["attempt"])
+    path = checks.report_path(root, run["task_id"], run["attempt"], run["role"])
     msg = payload.get("last_assistant_message")
     t = plat.subagent_transcript(payload)
     handback = plat.final_handback(t) if t and t.exists() else None
