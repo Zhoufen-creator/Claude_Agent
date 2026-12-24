@@ -6,9 +6,10 @@ from __future__ import annotations
 # status-line behaviour verified in the M0 spikes (2.1.292).
 MIN_CLAUDE_CODE_VERSION: tuple[int, int, int] = (2, 1, 354)
 
-# The only Claude Code release the owner channel (D-126) was verified on (spike S7). Doctor check 14 WARNs below it
-# when [channel].enabled; it does not raise MIN_CLAUDE_CODE_VERSION (D-127).
-MIN_CLAUDE_CODE_VERSION_CHANNEL: tuple[int, int, int] = (2, 1, 337)
+# The Claude Code release the owner channel (D-126) was last verified on: 2.1.337 in spike S7, 2.1.358 in M9
+# (reports/M9-report.md). Doctor check 14 WARNs below it when [channel].enabled; it does not raise
+# MIN_CLAUDE_CODE_VERSION (D-127).
+MIN_CLAUDE_CODE_VERSION_CHANNEL: tuple[int, int, int] = (2, 1, 358)
 
 # Environment of the orchestrator session (code.claude.com/docs/en/env-vars): the context size at which it compacts, with
 # the smallest value Claude Code takes, and whether claude.ai connectors are loaded.

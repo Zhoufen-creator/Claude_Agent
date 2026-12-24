@@ -433,7 +433,7 @@ def check_channel(r: Report, cfg: dict[str, Any], settings: dict[str, Any],
                                        "folder (or remove harness from disabledMcpjsonServers there)")
     if version and version < MIN_CLAUDE_CODE_VERSION_CHANNEL:
         r.add("WARN", "owner channel", f"Claude Code {_vstr(version)} is older than "
-                                       f"{_vstr(MIN_CLAUDE_CODE_VERSION_CHANNEL)}, the only version the channel was "
+                                       f"{_vstr(MIN_CLAUDE_CODE_VERSION_CHANNEL)}, the version the channel was last "
                                        "verified on: dashboard decisions may not wake the orchestrator; they still "
                                        "arrive through get_status (update Claude Code, or set channel.enabled = false)")
     if env_value(channel.ENV):

@@ -194,11 +194,11 @@ def _levels(r: doctor.Report) -> list[str]:
 
 
 def test_version_constants() -> None:
-    assert compat.MIN_CLAUDE_CODE_VERSION_CHANNEL == (2, 1, 337)
+    assert compat.MIN_CLAUDE_CODE_VERSION_CHANNEL == (2, 1, 358)  # live check of M9
     assert compat.MIN_CLAUDE_CODE_VERSION == (2, 1, 354)  # Opus 5.6 and Sonnet 5.6 (D-141)
 
 
-@pytest.mark.parametrize(("version", "warn"), [((2, 1, 336), True), ((2, 1, 292), True), ((2, 1, 337), False),
+@pytest.mark.parametrize(("version", "warn"), [((2, 1, 357), True), ((2, 1, 337), True), ((2, 1, 358), False),
                                                ((2, 2, 0), False), (None, False)])
 def test_doctor_14_warns_below_channel_version(project, cfg, version, warn) -> None:  # type: ignore[no-untyped-def]
     r = doctor.Report()
@@ -206,7 +206,7 @@ def test_doctor_14_warns_below_channel_version(project, cfg, version, warn) -> N
     warns = [m for lv, _, m in r.items if lv == "WARN"]
     assert bool(warns) is warn
     if warn:
-        assert "2.1.337" in warns[0] and "get_status" in warns[0]
+        assert "2.1.358" in warns[0] and "get_status" in warns[0]
 
 
 def test_doctor_14_silent_about_version_when_channel_off(project, cfg) -> None:  # type: ignore[no-untyped-def]
@@ -266,13 +266,13 @@ def test_claude_config_files_follow_claude_config_dir(project, tmp_path, monkeyp
 
 def test_doctor_14_fails_when_server_disabled(project, cfg) -> None:  # type: ignore[no-untyped-def]
     r = doctor.Report()
-    doctor.check_channel(r, cfg, _settings(project), env_value=lambda n: None, version=(2, 1, 337),
+    doctor.check_channel(r, cfg, _settings(project), env_value=lambda n: None, version=(2, 1, 358),
                          disabled=[".claude/settings.local.json"])
     fails = [m for lv, _, m in r.items if lv == "FAIL"]
     assert len(fails) == 1
     assert "claude mcp reset-project-choices" in fails[0] and ".claude/settings.local.json" in fails[0]
     r = doctor.Report()
-    doctor.check_channel(r, cfg, _settings(project), env_value=lambda n: None, version=(2, 1, 337), disabled=[])
+    doctor.check_channel(r, cfg, _settings(project), env_value=lambda n: None, version=(2, 1, 358), disabled=[])
     assert "FAIL" not in _levels(r)
 
 
