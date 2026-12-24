@@ -498,8 +498,10 @@ def timeline(conn: sqlite3.Connection, cfg: dict[str, Any]) -> list[dict[str, An
                             DECISION.get(x["action"], x["action"]), x["reason"], x["plan_id"], x["task_id"], "result"))
     for a in db.rows(conn, "SELECT ts, level, task_id, message FROM alerts WHERE level IN ('warn','error')"
                            " ORDER BY id DESC LIMIT ?", (lim,)):
-        # alerts carry no plan id: they belong to the plan that was current then
-        pid = next((p["plan_id"] for p in reversed(plans) if p["created_at"] <= a["ts"]), None)
+        # alerts carry no plan id: they belong to the plan that was current then. One raised in the same millisecond as
+        # a new plan is about the plan before it: a new plan has no work to raise an alert about yet
+        pid = (next((p["plan_id"] for p in reversed(plans) if p["created_at"] < a["ts"]), None)
+               or next((p["plan_id"] for p in plans if p["created_at"] == a["ts"]), None))
         items.append(_event(a["ts"], a["level"], "Error" if a["level"] == "error" else "Warning",
                             without_id(a["message"], a["task_id"]), pid, a["task_id"], "problem"))
     items.sort(key=lambda i: i["ts"] or "", reverse=True)

@@ -70,8 +70,13 @@ def test_timeline_never_links_a_task_of_an_older_plan(project: Path, cfg, conn) 
     db.add_alert(conn, "warn", "checks_failed", "T-001: lint", "T-001")
     conn.execute("UPDATE tasks SET status='done' WHERE plan_id=?", (old,))
     submit_and_approve(conn, project, cfg, make_plan(card("T-001", title="Another job"), goal="The next milestone of work"))
-    e = next(e for e in queries.timeline(conn, cfg) if e["kind"] == "warn")
-    assert e["title"] == "Save the settings" and not e["linked"]
+    alert = db.one(conn, "SELECT ts FROM alerts WHERE kind='checks_failed'")
+    assert alert is not None
+    for created in (None, alert["ts"]):  # the next plan a moment later, then in the same millisecond as the alert
+        if created:
+            conn.execute("UPDATE plans SET created_at=? WHERE plan_id != ?", (created, old))
+        e = next(e for e in queries.timeline(conn, cfg) if e["kind"] == "warn")
+        assert e["title"] == "Save the settings" and not e["linked"], created
 
 
 def test_quick_view(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
