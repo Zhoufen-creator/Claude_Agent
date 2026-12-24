@@ -7,6 +7,7 @@ config keys and the orchestrator template.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -164,6 +165,38 @@ def test_jev_failure_counts_as_related_and_raises_an_alert(project, cfg, conn, m
     assert out["batch"] == ["T-001"] and "Jev failed" in out["held"][0]["reason"]
     assert db.one(conn, "SELECT source FROM pair_relations")["source"] == "fallback"
     assert db.one(conn, "SELECT kind FROM alerts WHERE kind='jev_http'") is not None
+
+
+def test_a_missing_key_raises_one_alert_per_plan(project, cfg, conn) -> None:  # type: ignore[no-untyped-def]
+    """D-142: Jev is optional. Ten routed tasks and their pair checks say it once, and the next plan says it again."""
+    def auth() -> list[dict[str, Any]]:
+        return db.rows(conn, "SELECT task_id, message FROM alerts WHERE kind='jev_auth'")
+
+    assert cfg["jev"]["enabled"] is True
+    ids = [f"T-{n:03}" for n in range(1, 11)]
+    pid = _plan(conn, project, cfg, *[card(i) for i in ids])
+    out = service.get_ready_batch(conn, cfg)
+    assert out["batch"] == ["T-001"] and "TYPESAFE_API_KEY is not set" in out["held"][0]["reason"]
+    assert db.rows(conn, "SELECT * FROM pair_relations") == []  # nothing was asked: asked once a key is there
+    for i in ids:
+        r = service.route_task(conn, project, cfg, i, "work")
+        assert (r["source"], r["model"]) == ("fallback", "sonnet")
+    assert [a["task_id"] for a in auth()] == [None] and "do not reach Haiku" in auth()[0]["message"]
+    conn.execute("UPDATE tasks SET status='done' WHERE plan_id=?", (pid,))
+    time.sleep(0.005)  # plans and alerts are compared by their millisecond timestamps
+    submit_and_approve(conn, project, cfg, make_plan(card("T-001"), card("T-002"), goal="The next milestone of the work"))
+    for i in ids[:2]:
+        service.route_task(conn, project, cfg, i, "work")
+    assert len(auth()) == 2
+
+
+def test_a_rejected_key_is_reported_per_call(project, cfg, conn, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    _jev_on(cfg, monkeypatch)
+    _plan(conn, project, cfg, card("T-001"), card("T-002"))
+    refused = JevClient(cfg, httpx.MockTransport(lambda r: httpx.Response(401, text="bad key")))
+    for i in ("T-001", "T-002"):
+        service.route_task(conn, project, cfg, i, "work", jev=refused)
+    assert [a["task_id"] for a in db.rows(conn, "SELECT task_id FROM alerts WHERE kind='jev_auth'")] == ["T-001", "T-002"]
 
 
 def test_running_writer_is_respected_by_the_batch(project, cfg, conn, monkeypatch) -> None:  # type: ignore[no-untyped-def]

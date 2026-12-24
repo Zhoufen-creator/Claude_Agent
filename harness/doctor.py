@@ -257,7 +257,7 @@ def run(root: Path, offline: bool = False) -> Report:
     if not cfg["jev"]["enabled"]:
         r.add("OK", "jev", "disabled: fallback-only routing")
     elif not os.environ.get(cfg["jev"]["api_key_env"]):
-        r.add("FAIL", "jev", f"[jev].enabled = true but {cfg['jev']['api_key_env']} is not set")
+        r.add("WARN", "jev", f"{cfg['jev']['api_key_env']} is not set: fallback routing; tasks do not reach Haiku")
     elif offline:
         r.add("WARN", "jev", "key present; live call skipped (--offline)")
     else:

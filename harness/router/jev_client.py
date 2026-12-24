@@ -16,7 +16,7 @@ from typing import Any
 from ..redact import redact
 from .policy import Signals
 
-__all__ = ["JevClient", "JevError", "JevResult", "build_state", "parse_answers", "redact"]
+__all__ = ["JevClient", "JevError", "JevNoKey", "JevResult", "build_state", "parse_answers", "redact"]
 
 QUESTIONS_Q1: dict[str, Any] = {
     "complexity": {
@@ -106,6 +106,13 @@ class JevError(Exception):
         self.raw = raw
 
 
+class JevNoKey(JevError):
+    """No key is set: not a failure (Jev is optional, D-142), and the same for every call until the owner sets one."""
+
+    def __init__(self, env_name: str):
+        super().__init__("auth", f"{env_name} is not set")
+
+
 @dataclass
 class JevResult:
     signals: Signals
@@ -173,7 +180,7 @@ class JevClient:
 
         key = self.api_key()
         if not key:
-            raise JevError("auth", f"{self.cfg['api_key_env']} is not set")
+            raise JevNoKey(self.cfg["api_key_env"])
         body = {"model": self.cfg["model"], "state": state, "questions": questions}
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         timeout = float(self.cfg["timeout_s"])

@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import brief, checks, db, gitops, owner, resume, status
+from . import batch, brief, checks, db, gitops, owner, resume, status
 from . import plan as planmod
 from .router import fallback, policy
 from .router.jev_client import JevClient, JevError, build_state
@@ -160,7 +160,7 @@ def route_task(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], task_i
         previous_failure = (prev["notes"] or prev["reason"]) if prev else None
         d, source, answers, latency, usage, jev_err = compute_work_decision(cfg, card, attempt, previous_failure, ov, jev)
         if jev_err is not None:
-            db.add_alert(conn, "warn", f"jev_{jev_err.kind}", f"Jev {jev_err.kind}: {jev_err}; fallback routing used", task_id)
+            batch.jev_alert(conn, pid, jev_err, f"Jev {jev_err.kind}: {jev_err}; fallback routing used", task_id)
     else:
         if t["effective_status"] != "awaiting_decision":
             return err("blocked", f"{task_id} is {t['effective_status']}; review is routed after the writer's checks pass")
@@ -410,8 +410,6 @@ def submit_review(conn: sqlite3.Connection, cfg: dict[str, Any], task_id: str, a
 
 def get_ready_batch(conn: sqlite3.Connection, cfg: dict[str, Any], jev: JevClient | None = None) -> dict[str, Any]:
     """Tasks that may be routed and dispatched now (D-128). Unclear pairs go to Jev (cached per plan)."""
-    from . import batch
-
     resume.release_unstarted(conn)
     pid, e = _approved_plan(conn)
     if e:

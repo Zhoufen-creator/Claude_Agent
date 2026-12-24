@@ -14,7 +14,7 @@ from typing import Any
 
 from . import db, status
 from .router import conflicts
-from .router.jev_client import JevClient, JevError, build_state
+from .router.jev_client import JevClient, JevError, JevNoKey, build_state
 
 
 def plan_cards(conn: sqlite3.Connection, pid: str) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]],
@@ -42,6 +42,17 @@ def _cached(conn: sqlite3.Connection, pid: str, a: str, b: str, cards: dict[str,
     if row and row["card_key"] == _card_key(cards, x, y):
         return row
     return None
+
+
+def jev_alert(conn: sqlite3.Connection, pid: str, e: JevError, message: str, task_id: str | None = None) -> None:
+    """One alert per failed Jev call; for a missing key one per plan, since every call would say the same (D-142).
+    Alerts carry no plan id: one raised since the plan was created belongs to it."""
+    if isinstance(e, JevNoKey):
+        if db.one(conn, "SELECT 1 AS x FROM alerts WHERE kind='jev_auth' AND ts >="
+                        " (SELECT MIN(created_at) FROM plans WHERE plan_id=?) LIMIT 1", (pid,)):
+            return
+        message, task_id = f"{e}: this plan uses fallback routing, so its tasks do not reach Haiku and run one at a time", None
+    db.add_alert(conn, "warn", f"jev_{e.kind}", message, task_id)
 
 
 def relation(conn: sqlite3.Connection, cfg: dict[str, Any], pid: str, a: str, b: str,
@@ -82,8 +93,11 @@ def _ask_jev(conn: sqlite3.Connection, cfg: dict[str, Any], pid: str, a: str, b:
         score, _ = client.ask_pair(state)
         related, source = score >= cfg["jev"]["pair_related_min"], "jev"
         why = f"Jev score {score:.2f}"
+    except JevNoKey as e:  # nothing was asked, so nothing is cached: the pair is asked once a key is set
+        jev_alert(conn, pid, e, str(e))
+        return True, f"unclear and {e}: run one after the other"
     except JevError as e:
-        db.add_alert(conn, "warn", f"jev_{e.kind}", f"Jev pair check {x} / {y}: {e}; counted as related", None)
+        jev_alert(conn, pid, e, f"Jev pair check {x} / {y}: {e}; counted as related")
         score, related, source = None, True, "fallback"
         why = "Jev failed: counted as related"
     with db.tx(conn):

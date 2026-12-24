@@ -266,7 +266,7 @@ def test_doctor_on_initialised_repo(project: Path) -> None:
     assert by["agents"][0] == "OK", by["agents"]
     assert by["mcp"][0] == "OK"
     assert by["model pins"][0] == "OK"
-    assert by["jev"][0] == "FAIL"
+    assert by["jev"] == ("WARN", "TYPESAFE_API_KEY is not set: fallback routing; tasks do not reach Haiku")  # D-142
     assert by["state"][0] == "OK", by["state"]
 
 
