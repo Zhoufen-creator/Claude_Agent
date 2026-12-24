@@ -29,21 +29,15 @@ def plan2(project: Path, cfg, conn) -> str:  # type: ignore[no-untyped-def]
     return submit_and_approve(conn, project, cfg, make_plan(card("T-001"), card("T-002", ["T-001"])))
 
 
-def test_waiting_to_ready_and_back(project: Path, cfg, conn, plan2: str) -> None:  # type: ignore[no-untyped-def]
-    assert st(conn, "T-002") == "pending"
-    ok, msg = moves.move(project, cfg, "T-002", "ready")
-    assert ok, msg
-    assert st(conn, "T-002") == "ready"
-    assert "before its dependencies (T-001)" in msg
-    assert "error" not in service.route_task(conn, project, cfg, "T-002", "work")  # the router accepts it
-    ok, msg = moves.move(project, cfg, "T-002", "waiting")
-    assert ok, msg
-    assert st(conn, "T-002") == "pending"
-
-
-def test_ready_with_done_deps_cannot_go_to_waiting(project: Path, cfg, conn, plan2: str) -> None:  # type: ignore[no-untyped-def]
-    ok, msg = moves.move(project, cfg, "T-001", "waiting")
-    assert not ok and "ready by itself" in msg
+def test_no_move_between_waiting_and_ready(project: Path, cfg, conn, plan2: str) -> None:  # type: ignore[no-untyped-def]
+    """D-142: a task cannot start before its dependencies, so the board neither offers nor accepts it."""
+    assert moves.allowed_moves() == {"progress": ["ready"], "attention": ["ready"]}
+    for task_id, before, to in (("T-002", "pending", "ready"), ("T-001", "ready", "waiting")):
+        assert st(conn, task_id) == before
+        ok, msg = moves.move(project, cfg, task_id, to)
+        assert not ok and "cannot move from" in msg
+        assert st(conn, task_id) == before
+    assert db.rows(conn, "SELECT * FROM owner_messages WHERE kind='task_moved'") == []
 
 
 def test_running_back_to_ready_closes_the_run(project: Path, cfg, conn, plan2: str) -> None:  # type: ignore[no-untyped-def]
@@ -84,27 +78,29 @@ def test_move_needs_login_and_same_origin(project: Path, cfg, conn, plan2: str) 
     pin.set_pin(PIN, cfg)
     client = TestClient(create_app(cfg), base_url=BASE, follow_redirects=False)
     pid = pid_of(project)
-    body = {"task_id": "T-002", "to": "ready"}
+    conn.execute("UPDATE tasks SET status='checks_failed' WHERE task_id='T-001'")
+    body = {"task_id": "T-001", "to": "ready"}
     r = client.post(f"/projects/{pid}/board/move", json=body, headers=JSON)
     assert r.status_code == 401 and r.json()["login"].startswith("/login")
     logged_in(client)
     r = client.post(f"/projects/{pid}/board/move", json=body, headers={**JSON, "Origin": "http://evil.example"})
     assert r.status_code == 403
-    assert st(conn, "T-002") == "pending"
+    assert st(conn, "T-001") == "checks_failed"
     r = client.post(f"/projects/{pid}/board/move", json=body, headers=JSON)
     assert r.status_code == 200 and r.json()["ok"], r.text
-    assert st(conn, "T-002") == "ready"
-    r = client.post(f"/projects/{pid}/board/move", json={"task_id": "T-002", "to": "done"}, headers=JSON)
-    assert r.status_code == 409 and not r.json()["ok"]
+    assert st(conn, "T-001") == "ready"
+    for task_id, to in (("T-001", "done"), ("T-002", "ready"), ("T-001", "waiting")):
+        r = client.post(f"/projects/{pid}/board/move", json={"task_id": task_id, "to": to}, headers=JSON)
+        assert r.status_code == 409 and not r.json()["ok"]
 
 
 def test_board_cards_are_draggable_only_where_a_move_exists(project: Path, cfg, conn, plan2: str) -> None:  # type: ignore[no-untyped-def]
-    with db.tx(conn):
-        conn.execute("UPDATE tasks SET status='done' WHERE task_id='T-001'")
     client = TestClient(create_app(cfg), base_url=BASE, follow_redirects=False)
-    html = client.get(f"/projects/{pid_of(project)}/p/overview").text
-    assert 'data-task="T-002"' in html  # ready -> waiting is possible in principle
-    assert 'data-task="T-001"' not in html  # done: no moves
+    url = f"/projects/{pid_of(project)}/p/overview"
+    assert "data-task=" not in client.get(url).text  # T-001 is ready, T-002 waits: nothing to drag
+    conn.execute("UPDATE tasks SET status='checks_failed' WHERE task_id='T-001'")
+    html = client.get(url).text
+    assert 'data-task="T-001"' in html and 'data-task="T-002"' not in html
     assert 'class="plan-bar"' not in html
 
 
