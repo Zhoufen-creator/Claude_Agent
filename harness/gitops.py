@@ -23,22 +23,23 @@ class GitError(Exception):
 _REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR")
 
 
-def run(root: Path, timeout_s: float, *args: str, stdin: bytes = b"") -> tuple[int, str, str]:
+def run(root: Path, timeout_s: float, *args: str, stdin: bytes = b"", conf: dict[str, str] | None = None
+        ) -> tuple[int, str, str]:
     """(exit code, stdout, stderr) of one git command. Raises GitError only when git could not run or did not end."""
     env = {k: v for k, v in os.environ.items() if k not in _REPO_ENV}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true")
     if args[0] != "check-ignore":  # it takes file names only, and fails when told so
         env["GIT_LITERAL_PATHSPECS"] = "1"  # `src/[id].tsx` is a file name here, not a pattern
     try:
-        p = subprocess.run(["git", *args], cwd=root, input=stdin, capture_output=True, timeout=timeout_s, env=env)
+        p = subprocess.run(["git", *(x for k, v in (conf or {}).items() for x in ("-c", f"{k}={v}")), *args], cwd=root, input=stdin, capture_output=True, timeout=timeout_s, env=env)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise GitError(f"git {args[0]}: {e}") from e
     return p.returncode, p.stdout.decode("utf-8", errors="replace"), p.stderr.decode("utf-8", errors="replace")
 
 
-def git(root: Path, timeout_s: float, *args: str, stdin: bytes = b"") -> str:
+def git(root: Path, timeout_s: float, *args: str, stdin: bytes = b"", conf: dict[str, str] | None = None) -> str:
     """The command's stdout; raises GitError with git's own message when it fails."""
-    code, out, err = run(root, timeout_s, *args, stdin=stdin)
+    code, out, err = run(root, timeout_s, *args, stdin=stdin, conf=conf)
     if code != 0:
         raise GitError(f"git {args[0]} failed: {(err + out).strip()}")
     return out
@@ -82,7 +83,7 @@ def repo_changes(root: Path, timeout_s: float, untracked: bool = True) -> list[s
     return sorted(set(out))
 
 
-def _named(path: str, patterns: list[str]) -> bool:
+def named(path: str, patterns: list[str]) -> bool:
     """`path` is one of the names, or matches one as a glob (a name may hold glob characters: `src/[id].tsx`)."""
     return path in {plat.to_posix_rel(p) for p in patterns} or plat.matches_any(path, patterns)
 
@@ -96,8 +97,8 @@ def commit_task(root: Path, cfg: dict[str, Any], message: str, files: list[str],
     try:
         with plat.file_lock(root / LOCK_REL, g["timeout_s"], cfg["checks"]["lock_poll_s"]):
             changed = [f for f in changed_files(root, g["timeout_s"]) if not plat.matches_any(f, barred)]
-            mine = [f for f in changed if _named(f, files)]
-            rest = [f for f in changed if f not in mine and not _named(f, others or [])]
+            mine = [f for f in changed if named(f, files)]
+            rest = [f for f in changed if f not in mine and not named(f, others or [])]
             out: dict[str, Any] = {"committed": False}
             if mine:
                 from_stdin = ("--pathspec-from-file=-", "--pathspec-file-nul")
