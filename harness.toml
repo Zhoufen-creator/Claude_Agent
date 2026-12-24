@@ -17,9 +17,13 @@ endpoint = "https://api.typesafe.ai/v1/systemone"   # provider switch = endpoint
 model = "jev-latest"
 api_key_env = "TYPESAFE_API_KEY"
 timeout_s = 5
+retries = 1                           # extra attempts after HTTP 429/5xx (INTEGRATION §2.4)
 retry_delay_s = 1
 max_state_chars = 12000
+min_text_chars = 200                  # card text sent to Jev is never shortened below this many characters
 question_set = "q1"
+pair_related_min = 0.5                # D-128: a pair of ready tasks counts as related from this Jev score (0..1)
+max_pair_calls = 30                   # D-128: Jev pair checks per plan; later unclear pairs count as related
 
 [models]                              # pins written into settings env (INTEGRATION §1.3)
 opus = "claude-opus-5-5"
@@ -63,10 +67,23 @@ planner = { model = "opus", effort = "high" }   # D-114
 Explore = { model = "haiku", effort = "low" }
 
 [plan]
-require_owner_approval = true         # D-115; approval only via `harness plan approve`
+require_owner_approval = true         # D-115; no MCP tool can approve
+dashboard_approval = true             # D-125; approval page on the dashboard (owner PIN login)
+pin_min_chars = 6
+pin_max_failures = 5                  # wrong PINs in a row before dashboard login locks
+pin_lockout_s = 600
+session_idle_s = 14400                # D-125 revised: dashboard login lasts 4 h idle ...
+session_max_s = 43200                 # ... and at most 12 h in total
+pin_scrypt = { n = 16384, r = 8, p = 1, salt_bytes = 16 }   # owner_pin.json hash parameters (stored with the hash)
+
+[channel]                             # D-126; owner messages pushed into the orchestrator session (ARCHITECTURE §10.6)
+enabled = true                        # needs spike S7; false = terminal only, as in v0.9
+poll_ms = 1000                        # how often the MCP server looks for undelivered owner messages
+ack_timeout_s = 120                   # dashboard warns when a message is not acknowledged in time
+max_message_chars = 4000              # longer review reasons or answers are refused on the page
 
 [limits]
-max_parallel_writers = 1
+max_parallel_writers = 1              # D-128: unrelated ready tasks run together, up to this many writers (2 if a bursty Pro window)
 max_parallel_readers = 2              # Pro: avoid bursts that drain the 5-hour window
 worker_max_turns = 60
 run_stale_after_s = 7200              # an unfinished run older than this no longer holds a concurrency slot
@@ -75,9 +92,8 @@ run_stale_after_s = 7200              # an unfinished run older than this no lon
 mode = "subscription"                 # subscription | tokens
 five_hour_warn = 70
 five_hour_stop = 85                   # leaves room for the orchestrator to wrap up
-weekly_warn = 60
-weekly_stop = 80                      # keeps ~20% of the week for normal Claude chat use
-plan_weekly_share = 30                # one plan may use at most 30 points of the weekly window
+weekly_warn = 60                     # at or above a stop the guard denies dispatches and the orchestrator asks the
+                                      # owner; "continue" from the owner lifts that stop until the window resets
 stale_after_s = 900
 plan_tokens_fallback = 3_000_000      # used only when usage data is missing/stale, or mode = "tokens"
 
@@ -92,6 +108,23 @@ timeout_s = 300
 total_timeout_s = 840                 # must stay below the subagent-stop hook timeout (900 s)
 max_fix_rounds = 2
 feedback_lines = 60
+worker_output_lines = 60              # D-129: a worker's own check runs keep only the last N lines (`harness trim`)
+
+[dispatch]                            # D-129: what the guard adds to each work and review prompt
+context_max_entries = 8               # entries allowed in a card's `context` (plan validation)
+context_max_chars = 12000             # doc text inlined per dispatch; longer sections are cut with a note
+repomap_max_lines = 300               # .harness/repomap.md is cut to this many lines
+inject_context = true                 # false: the guard never rewrites the Agent prompt (auto mode refuses a
+                                      # prompt changed after it was approved)
+
+[summary]                             # D-128: owner-facing card summaries on the dashboard (ARCHITECTURE §10.7)
+enabled = true
+endpoint = "http://localhost:11434"   # Ollama; must be a loopback address
+model = "qwen3:4b-instruct-2507-q4_K_M"   # the owner's installed model (D-130); check with `ollama list`
+language = "vi"
+timeout_s = 30
+disable_thinking = true               # Qwen 3 answers faster without its thinking mode
+probe_timeout_s = 3                   # D-130: doctor check 15 waits at most this long for Ollama's model list
 
 [reports]
 max_words = 300                       # D-011; final reply = report
@@ -101,8 +134,16 @@ host = "127.0.0.1"
 port = 8765
 poll_ms = 2000
 activity_limit = 200
+browser = "edge"                      # `harness dashboard` opens it in: edge | default | none (`harness up` never opens a browser)
+active_window_s = 300                 # all-projects page marks a project active if it recorded an event this recently
+start_timeout_s = 15                  # `harness up` waits this long for a background dashboard to answer
+start_poll_s = 0.25
+page_token_ttl_s = 1800              # review and inbox form tokens: single use, held in server memory (D-125)
+owner_rows = 20                      # inbox and review pages list this many recent owner messages (D-126)
+project_name_max_chars = 80          # longest project name the all-projects Rename accepts
 
 [recording]
 max_payload_chars = 4000
 db_retries = 3
 db_retry_delay_s = 0.2
+db_busy_timeout_ms = 5000             # SQLite busy_timeout for every harness connection (WAL, parallel hooks)
