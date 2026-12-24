@@ -152,8 +152,17 @@ def test_up_runs_everything(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert (p / "harness.toml").exists() and calls["doctor"] is True
     pid = registry.find(str(p), config.load(p))["id"]
     assert any(line.startswith(f"dashboard: http://127.0.0.1:8765/projects/{pid}") for line in lines)  # URL printed
-    assert calls["claude"] == (["claude.exe", "--agent", "orchestrator", "--dangerously-load-development-channels",
-                                "server:harness"], p)  # channel.enabled = true in the template (D-126)
+    assert calls["claude"] == (["claude.exe", "--agent", "orchestrator", "--model", "claude-opus-5-6",
+                                "--dangerously-load-development-channels", "server:harness"], p)  # channel on (D-126)
+
+
+def test_up_starts_the_orchestrator_on_the_project_s_opus_id(tmp_path: Path) -> None:
+    """The exact ID of [models].opus, not the alias: `opus` subagents run on their parent's exact version."""
+    p = make_project(tmp_path, "proj")
+    f = p / "harness.toml"
+    f.write_text(f.read_text(encoding="utf-8").replace('opus = "claude-opus-5-6"', 'opus = "claude-opus-9-9"'), encoding="utf-8")
+    args, _env = launcher.claude_command("claude.exe", config.load(p), {})
+    assert args[args.index("--model") + 1] == "claude-opus-9-9"
 
 
 def test_up_stops_on_doctor_fail_and_non_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

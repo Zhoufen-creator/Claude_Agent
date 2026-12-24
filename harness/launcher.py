@@ -141,9 +141,12 @@ def up(root: Path, *, init: Callable[[Path], list[str]], claude: bool = True,
 def claude_command(exe: str, cfg: dict[str, Any], base_env: Mapping[str, str] | None = None
                    ) -> tuple[list[str], dict[str, str]]:
     """The orchestrator command line and its environment: `[session]`, and `HARNESS_CHANNEL=1` with `channel.enabled`.
-    They hold for that process only (and the MCP servers it spawns), never in the user environment (ARCHITECTURE §10.3,
+    `--model` names the exact ID of `[models].opus`: a subagent asked for with the alias of its parent's family runs on
+    the parent's exact version, not on the ANTHROPIC_DEFAULT_*_MODEL pin, so the orchestrator's own version decides
+    what every `opus` run gets (reports/M9-report.md). It wins over `model:` in orchestrator.md.
+    The environment settings hold for that process only (and the MCP servers it spawns), never in the user environment (ARCHITECTURE §10.3,
     §10.6). A `[session]` variable the owner already set in the shell wins."""
-    args = [exe, "--agent", "orchestrator"]
+    args = [exe, "--agent", "orchestrator", "--model", cfg["models"]["opus"]]
     env = dict(os.environ if base_env is None else base_env)
     s = cfg["session"]
     if s["auto_compact_window"]:
