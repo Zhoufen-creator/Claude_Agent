@@ -107,7 +107,7 @@ def test_select_with_no_slots_chooses_nothing() -> None:
 def test_jev_off_serialises_unclear_pairs(project, cfg, conn) -> None:  # type: ignore[no-untyped-def]
     cfg["jev"]["enabled"] = False
     _plan(conn, project, cfg, card("T-001"), card("T-002"))  # disjoint files, no dependency: unclear
-    out = service.get_ready_batch(conn, cfg)
+    out = service.get_ready_batch(conn, project, cfg)
     assert out["batch"] == ["T-001"]  # T-002 is unclear with Jev off, so it counts as related
     assert out["held"] == [{"task_id": "T-002", "reason": out["held"][0]["reason"]}]
     assert "Jev is off" in out["held"][0]["reason"]
@@ -117,7 +117,7 @@ def test_jev_off_serialises_unclear_pairs(project, cfg, conn) -> None:  # type: 
 def test_independent_tasks_run_together_when_jev_says_unrelated(project, cfg, conn, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     _jev_on(cfg, monkeypatch)
     _plan(conn, project, cfg, card("T-001"), card("T-002"), card("T-003"))
-    out = service.get_ready_batch(conn, cfg, jev=JevClient(cfg, _pair_answer(0.1)))
+    out = service.get_ready_batch(conn, project, cfg, jev=JevClient(cfg, _pair_answer(0.1)))
     assert out["batch"] == ["T-001", "T-002", "T-003"] and out["held"] == []
     rows = db.rows(conn, "SELECT task_a, task_b, related, source FROM pair_relations ORDER BY task_a, task_b")
     assert [(r["task_a"], r["task_b"], r["related"], r["source"]) for r in rows] == [
@@ -127,7 +127,7 @@ def test_independent_tasks_run_together_when_jev_says_unrelated(project, cfg, co
 def test_jev_related_score_holds_the_second_task(project, cfg, conn, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     _jev_on(cfg, monkeypatch)
     _plan(conn, project, cfg, card("T-001"), card("T-002"))
-    out = service.get_ready_batch(conn, cfg, jev=JevClient(cfg, _pair_answer(0.9)))
+    out = service.get_ready_batch(conn, project, cfg, jev=JevClient(cfg, _pair_answer(0.9)))
     assert out["batch"] == ["T-001"]
     assert out["held"][0]["task_id"] == "T-002" and "Jev score 0.90" in out["held"][0]["reason"]
 
@@ -137,8 +137,8 @@ def test_jev_answers_are_cached_per_plan_and_asked_again_when_a_card_changes(pro
     seen: list[Any] = []
     client = JevClient(cfg, _pair_answer(0.1, seen))
     _plan(conn, project, cfg, card("T-001"), card("T-002"))
-    service.get_ready_batch(conn, cfg, jev=client)
-    service.get_ready_batch(conn, cfg, jev=client)
+    service.get_ready_batch(conn, project, cfg, jev=client)
+    service.get_ready_batch(conn, project, cfg, jev=client)
     assert len(seen) == 1  # second call reads the cache
     # a changed card changes the cache key: the pair is asked again
     batch.relation(conn, cfg, db.one(conn, "SELECT plan_id FROM tasks LIMIT 1")["plan_id"], "T-001", "T-002",
@@ -151,7 +151,7 @@ def test_max_pair_calls_caps_jev_and_counts_the_rest_as_related(project, cfg, co
     _jev_on(cfg, monkeypatch)
     cfg["jev"]["max_pair_calls"] = 1
     _plan(conn, project, cfg, card("T-001"), card("T-002"), card("T-003"))
-    out = service.get_ready_batch(conn, cfg, jev=JevClient(cfg, _pair_answer(0.1)))
+    out = service.get_ready_batch(conn, project, cfg, jev=JevClient(cfg, _pair_answer(0.1)))
     assert db.one(conn, "SELECT COUNT(*) AS n FROM pair_relations")["n"] == 1
     assert out["batch"] == ["T-001", "T-002"]  # T-002 vs T-001 was asked (independent); T-003 hits the cap
     assert out["held"][0]["task_id"] == "T-003" and "max_pair_calls" in out["held"][0]["reason"]
@@ -161,7 +161,7 @@ def test_jev_failure_counts_as_related_and_raises_an_alert(project, cfg, conn, m
     _jev_on(cfg, monkeypatch)
     _plan(conn, project, cfg, card("T-001"), card("T-002"))
     broken = JevClient(cfg, httpx.MockTransport(lambda r: httpx.Response(500, text="down")))
-    out = service.get_ready_batch(conn, cfg, jev=broken)
+    out = service.get_ready_batch(conn, project, cfg, jev=broken)
     assert out["batch"] == ["T-001"] and "Jev failed" in out["held"][0]["reason"]
     assert db.one(conn, "SELECT source FROM pair_relations")["source"] == "fallback"
     assert db.one(conn, "SELECT kind FROM alerts WHERE kind='jev_http'") is not None
@@ -175,7 +175,7 @@ def test_a_missing_key_raises_one_alert_per_plan(project, cfg, conn) -> None:  #
     assert cfg["jev"]["enabled"] is True
     ids = [f"T-{n:03}" for n in range(1, 11)]
     pid = _plan(conn, project, cfg, *[card(i) for i in ids])
-    out = service.get_ready_batch(conn, cfg)
+    out = service.get_ready_batch(conn, project, cfg)
     assert out["batch"] == ["T-001"] and "TYPESAFE_API_KEY is not set" in out["held"][0]["reason"]
     assert db.rows(conn, "SELECT * FROM pair_relations") == []  # nothing was asked: asked once a key is there
     for i in ids:
@@ -204,14 +204,14 @@ def test_running_writer_is_respected_by_the_batch(project, cfg, conn, monkeypatc
     _plan(conn, project, cfg, card("T-001"), card("T-002", files=["src/t-001.py"]), card("T-003"))
     service.route_task(conn, project, cfg, "T-001", "work", jev=_down(cfg))
     assert evaluate(conn, project, cfg, agent_payload(header())) is None  # T-001 is running now
-    out = service.get_ready_batch(conn, cfg, jev=JevClient(cfg, _pair_answer(0.1)))
+    out = service.get_ready_batch(conn, project, cfg, jev=JevClient(cfg, _pair_answer(0.1)))
     assert out["running"] == ["T-001"] and out["max_parallel_writers"] == 3
     assert out["batch"] == ["T-003"]  # T-002 shares a file with T-001
     assert out["held"][0]["task_id"] == "T-002" and "they share files" in out["held"][0]["reason"]
 
 
 def test_no_approved_plan_is_an_error(project, cfg, conn) -> None:  # type: ignore[no-untyped-def]
-    assert service.get_ready_batch(conn, cfg)["error"]["code"] == "no_plan"
+    assert service.get_ready_batch(conn, project, cfg)["error"]["code"] == "no_plan"
 
 
 # ---------------------------------------------------------------- guard
@@ -226,7 +226,7 @@ def test_guard_allows_a_checked_unrelated_writer_and_denies_a_related_one(projec
     service.route_task(conn, project, cfg, "T-002", "work", jev=_down(cfg))
     assert "not checked yet" in reason(evaluate(conn, project, cfg, agent_payload(header("T-002"))))
     # after the orchestrator checked the pair (batch call), the guard lets it start
-    assert service.get_ready_batch(conn, cfg, jev=JevClient(cfg, _pair_answer(0.1)))["batch"] == ["T-002"]
+    assert service.get_ready_batch(conn, project, cfg, jev=JevClient(cfg, _pair_answer(0.1)))["batch"] == ["T-002"]
     assert evaluate(conn, project, cfg, agent_payload(header("T-002"))) is None
     # shared files: always related
     service.route_task(conn, project, cfg, "T-003", "work", jev=_down(cfg))
@@ -254,10 +254,10 @@ def test_guard_writer_cap_is_configurable(project, cfg, conn, monkeypatch) -> No
     yes = JevClient(cfg, _pair_answer(0.1))
     service.route_task(conn, project, cfg, "T-001", "work", jev=_down(cfg))
     assert evaluate(conn, project, cfg, agent_payload(header("T-001"))) is None
-    assert service.get_ready_batch(conn, cfg, jev=yes)["batch"] == ["T-002"]  # T-003 has no slot yet
+    assert service.get_ready_batch(conn, project, cfg, jev=yes)["batch"] == ["T-002"]  # T-003 has no slot yet
     service.route_task(conn, project, cfg, "T-002", "work", jev=_down(cfg))
     assert evaluate(conn, project, cfg, agent_payload(header("T-002"))) is None
-    assert service.get_ready_batch(conn, cfg, jev=yes)["batch"] == []  # two writers run, cap is 2
+    assert service.get_ready_batch(conn, project, cfg, jev=yes)["batch"] == []  # two writers run, cap is 2
     service.route_task(conn, project, cfg, "T-003", "work", jev=_down(cfg))
     assert "max_parallel_writers=2" in reason(evaluate(conn, project, cfg, agent_payload(header("T-003"))))
 
@@ -300,7 +300,7 @@ def test_pair_relations_table_exists_in_a_new_database(project, cfg) -> None:  #
     try:
         cols = {r[1] for r in c.execute("PRAGMA table_info(pair_relations)").fetchall()}
         assert {"plan_id", "task_a", "task_b", "card_key", "related", "source", "score"} <= cols
-        assert db.SCHEMA_VERSION == "6"
+        assert db.SCHEMA_VERSION == "7"
     finally:
         c.close()
 

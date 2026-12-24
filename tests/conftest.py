@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from harness import cli, config, db
+from harness import cli, config, db, toml_sync
 from harness import plan as planmod
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
@@ -38,6 +38,16 @@ def make_plan(*cards: dict[str, Any], goal: str = "Build the sample project mile
     return {"goal": goal, "source_docs": ["README.md", "docs/"], "tasks": list(cards)}
 
 
+def set_config(project: Path, values: dict[str, Any]) -> dict[str, Any]:
+    """Change keys of the project's harness.toml ("table.key") and return the loaded config."""
+    p = project / config.CONFIG_NAME
+    text = p.read_text(encoding="utf-8")
+    for key, value in values.items():
+        text = toml_sync.set_value(text, key, value)
+    p.write_text(text, encoding="utf-8")
+    return config.load(project)
+
+
 @pytest.fixture(autouse=True)
 def isolated_registry(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Never touch the owner's real registry in %LOCALAPPDATA%."""
@@ -62,7 +72,31 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "docs" / "SPEC.md").write_text("# Spec\n", encoding="utf-8")
     (tmp_path / "README.md").write_text("# Project\n", encoding="utf-8")
     cli.init_project(tmp_path)
+    # the mode from before M10, which these tests are about; tests/test_worktree.py and later ones turn it on
+    set_config(tmp_path, {"worktree.enabled": False, "git.plan_branch": False})
     return tmp_path
+
+
+@pytest.fixture
+def repo(project: Path) -> Path:
+    """A project as `harness init` leaves it now (worktrees on), with everything committed."""
+    set_config(project, {"worktree.enabled": True, "git.plan_branch": True})
+    (project / "src").mkdir()
+    (project / "src" / "app.py").write_text("VALUE = 1\n", encoding="utf-8")
+    for args in (["config", "user.name", "t"], ["config", "user.email", "t@example.invalid"], ["add", "-A"],
+                 ["commit", "-q", "-m", "start"]):
+        subprocess.run(["git", *args], cwd=project, check=True)
+    return project
+
+
+@pytest.fixture
+def env(repo: Path):  # type: ignore[no-untyped-def]
+    from tests.m10 import Env
+
+    cfg = config.load(repo)
+    c = db.connect(repo, cfg)
+    yield Env(repo, c, cfg)
+    c.close()
 
 
 @pytest.fixture
