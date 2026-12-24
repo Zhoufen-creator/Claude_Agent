@@ -106,7 +106,7 @@ def set_value(text: str, path: str, value: Any) -> str:
 # value equal to the old default is taken as "not chosen" and moves to the new one. Once the table is there, the same
 # value is the owner's choice and stays.
 FORMER_DEFAULTS: dict[str, dict[str, Any]] = {
-    "summary.gemini": {"summary.provider": "groq", "reports.max_words": 300, "routing.risk_review_at_or_above": 0.75,
+    "summary.gemini": {"reports.max_words": 300, "routing.risk_review_at_or_above": 0.75,
                        "routing.complexity_review_at_or_above": 2.0},
 }
 

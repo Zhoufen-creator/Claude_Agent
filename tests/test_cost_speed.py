@@ -497,19 +497,34 @@ def test_init_force_moves_old_defaults_once(tmp_path: Path) -> None:
     tpl = config.template_text("harness.toml")
     now = config.defaults()
     a, b = tpl.index("[summary.gemini]"), tpl.index("[summary.groq]")
-    old = (tpl[:a] + tpl[b:]).replace('provider = "gemini"', 'provider = "groq"').replace("max_words = 450", "max_words = 300", 1)
+    old = (tpl[:a] + tpl[b:]).replace("max_words = 450", "max_words = 300", 1)
     old = old.replace("risk_review_at_or_above = 1.0", "risk_review_at_or_above = 0.5")  # the owner's own value
     old = old.replace("complexity_review_at_or_above = 2.4", "complexity_review_at_or_above = 2.0")
     (tmp_path / "harness.toml").write_text(old, encoding="utf-8")
     msgs = cli.init_project(tmp_path, force=True)
     cfg = config.load(tmp_path)
-    assert cfg["summary"]["provider"] == "gemini" and cfg["reports"]["max_words"] == now["reports"]["max_words"]
+    assert cfg["reports"]["max_words"] == now["reports"]["max_words"]
     assert cfg["routing"]["complexity_review_at_or_above"] == 2.4 and cfg["routing"]["risk_review_at_or_above"] == 0.5
-    assert any("old defaults replaced" in m and "summary.provider = gemini" in m for m in msgs)
+    assert any("old defaults replaced" in m and "reports.max_words = 450" in m for m in msgs)
     f = tmp_path / "harness.toml"  # from now on the same value is a choice
-    f.write_text(f.read_text(encoding="utf-8").replace('provider = "gemini"', 'provider = "groq"'), encoding="utf-8")
+    f.write_text(f.read_text(encoding="utf-8").replace("max_words = 450", "max_words = 300", 1), encoding="utf-8")
     cli.init_project(tmp_path, force=True)
-    assert config.load(tmp_path)["summary"]["provider"] == "groq"
+    assert config.load(tmp_path)["reports"]["max_words"] == 300
+
+
+@pytest.mark.parametrize("before_gemini", [False, True])
+@pytest.mark.parametrize("provider", ["gemini", "groq"])
+def test_init_force_keeps_an_online_summary_provider(tmp_path: Path, provider: str, before_gemini: bool) -> None:
+    """D-138: the default is the local model, and a file that names an online service keeps it, however old it is."""
+    tpl = config.template_text("harness.toml")
+    assert config.defaults()["summary"]["provider"] == "ollama"
+    if before_gemini:  # written before [summary.gemini] existed, when groq was the default
+        tpl = tpl[:tpl.index("[summary.gemini]")] + tpl[tpl.index("[summary.groq]"):]
+    f = tmp_path / "harness.toml"
+    f.write_text(tpl.replace('provider = "ollama"', f'provider = "{provider}"'), encoding="utf-8")
+    for _ in range(2):
+        cli.init_project(tmp_path, force=True)
+        assert config.load(tmp_path)["summary"]["provider"] == provider
 
 
 def test_model_pins_are_5_6_and_init_force_moves_the_old_ones(tmp_path: Path) -> None:

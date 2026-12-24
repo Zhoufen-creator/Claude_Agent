@@ -139,10 +139,10 @@ exclude = ["**/CLAUDE.md", "**/AGENTS.md"]  # never in such a commit, like the p
 timeout_s = 120                       # git and its commit hooks
 list_max = 10                         # changed files outside the card named in the answer
 
-[summary]                             # D-128: owner-facing card summaries on the dashboard (ARCHITECTURE §10.7)
+[summary]                             # D-128, D-138: owner-facing card summaries on the dashboard (ARCHITECTURE §10.7)
 enabled = true
-provider = "gemini"                   # gemini | groq: that service first ([summary.<name>]), the local model when it cannot
-                                      # answer | ollama: local only
+provider = "ollama"                   # ollama: local only | gemini | groq: that service first ([summary.<name>]), with the
+                                      # card text redacted, and the local model when it cannot answer
 endpoint = "http://localhost:11434"   # Ollama; must be a loopback address
 model = "qwen3:4b-instruct-2507-q4_K_M"   # the owner's installed model (D-130); check with `ollama list`
 language = "vi"
@@ -150,8 +150,8 @@ timeout_s = 30
 disable_thinking = true               # Qwen 3 answers faster without its thinking mode
 probe_timeout_s = 3                   # D-130: doctor check 15 waits at most this long for Ollama's model list
 
-[summary.gemini]                      # redacted card text is sent to Google (owner's choice, 2026-12-23). On the free tier
-                                      # Google may use it to improve its products; on the paid tier it does not
+[summary.gemini]                      # used only with provider = "gemini"; redacted card text is sent to Google. On the free
+                                      # tier Google may use it to improve its products; on the paid tier it does not
 endpoint = "https://generativelanguage.googleapis.com/v1beta/openai"   # OpenAI-compatible; https only
 model = "gemini-3.5-flash-lite"
 api_key_env = "GEMINI_API_KEY"        # without this key every summary comes from the local model

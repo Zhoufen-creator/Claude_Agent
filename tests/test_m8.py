@@ -599,7 +599,7 @@ def set_summary(project: Path, **values: Any) -> dict[str, Any]:
     """Point the project's [summary] at the fake server (edits harness.toml, as the owner would)."""
     p = project / "harness.toml"
     lines = p.read_text(encoding="utf-8").splitlines()
-    i = lines.index("[summary]                             # D-128: owner-facing card summaries on the dashboard (ARCHITECTURE §10.7)")
+    i = lines.index("[summary]                             # D-128, D-138: owner-facing card summaries on the dashboard (ARCHITECTURE §10.7)")
     j = i + 1
     while j < len(lines) and lines[j].strip() and not lines[j].startswith("["):
         j += 1

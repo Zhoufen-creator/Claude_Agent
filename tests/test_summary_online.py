@@ -79,9 +79,11 @@ def naps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     return out
 
 
-def test_gemini_is_the_default() -> None:
-    assert config.defaults()["summary"]["provider"] == "gemini"
-    assert [m for m, _ in summary.backends(config.defaults())] == [MODELS["gemini"], config.defaults()["summary"]["model"]]
+def test_the_local_model_is_the_default() -> None:
+    """D-138: no card text leaves the machine unless the project names an online service."""
+    cfg = config.defaults()
+    assert cfg["summary"]["provider"] == "ollama"
+    assert [m for m, _ in summary.backends(cfg)] == [cfg["summary"]["model"]]
 
 
 def test_the_service_writes_the_summary_once_and_it_is_cached(wire: Wire, provider: str, scfg: dict[str, Any]) -> None:
@@ -217,6 +219,7 @@ def test_doctor_reports_the_key_without_calling_anyone(monkeypatch: pytest.Monke
 
 def test_doctor_says_how_to_turn_the_service_on() -> None:
     cfg = config.defaults()
+    cfg["summary"]["provider"] = "gemini"
     r = doctor.Report()
     doctor.check_summary(r, cfg, models=lambda _c: [cfg["summary"]["model"]])
     [(level, _, msg)] = r.items
