@@ -449,6 +449,9 @@ def _day(ts: str | None) -> str:
     return {0: "Today", 1: "Yesterday"}.get(ago) or day.strftime("%A, %d %B %Y")
 
 
+RUN_FINISHED = (None, "checks_passed", "reviewed", "completed")  # any other outcome of an ended run is a problem (D-142)
+
+
 def _event(ts: str | None, kind: str, text: str, detail: str | None = None, plan_id: str | None = None,
            task_id: str | None = None, show: str = "step") -> dict[str, Any]:
     return {"ts": ts, "kind": kind, "text": text, "detail": detail, "plan_id": plan_id, "task_id": task_id, "show": show}
@@ -485,7 +488,7 @@ def timeline(conn: sqlite3.Connection, cfg: dict[str, Any]) -> list[dict[str, An
         if r["started_at"]:
             items.append(_event(r["started_at"], "start", f"{name} started{again}", None, r["plan_id"], r["task_id"]))
         if r["ended_at"]:
-            ok = r["outcome"] in (None, "finished", "reviewed")
+            ok = r["outcome"] in RUN_FINISHED
             items.append(_event(r["ended_at"], "end" if ok else "warn",
                                 f"{name} finished{again}" if ok else f"{name} stopped early{again}",
                                 None if ok else str(r["outcome"]).replace("_", " "), r["plan_id"], r["task_id"],

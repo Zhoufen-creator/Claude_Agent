@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+import pytest
 from conftest import card, make_plan, submit_and_approve
 from fastapi.testclient import TestClient
 from test_approval import BASE, PIN, logged_in, pid_of
@@ -49,6 +50,19 @@ def test_timeline_names_tasks_and_filters(project: Path, cfg, conn) -> None:  # 
     assert (done["text"], done["detail"], done["show"]) == ("Task done", "all good", "result")
     html = _client(cfg).get(f"/projects/{pid_of(project)}/p/activity").text
     assert ">Save the settings</a>" in html and "Plan approved" in html and 'data-filter="problem"' in html
+
+
+@pytest.mark.parametrize(("outcome", "show"), [
+    ("checks_passed", "result"), ("reviewed", "result"), ("completed", "result"),
+    ("checks_failed", "problem"), ("interrupted", "problem"), ("not_started", "problem"), ("error", "problem"),
+])
+def test_finished_runs_are_results_and_the_rest_problems(project: Path, cfg, conn, outcome: str, show: str) -> None:  # type: ignore[no-untyped-def]
+    pid = _two(conn, project, cfg)
+    conn.execute("INSERT INTO runs (plan_id, session_id, task_id, role, attempt, agent_type, model, started_at, ended_at, outcome)"
+                 " VALUES (?,'s','T-001','work',1,'implementer','sonnet',?,?,?)", (pid, db.now(), db.now(), outcome))
+    e = next(e for e in queries.timeline(conn, cfg) if e["text"].startswith(("Coding finished", "Coding stopped early")))
+    assert (e["show"], e["text"]) == (show, "Coding finished" if show == "result" else "Coding stopped early")
+    assert e["detail"] == (None if show == "result" else outcome.replace("_", " "))
 
 
 def test_timeline_never_links_a_task_of_an_older_plan(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
