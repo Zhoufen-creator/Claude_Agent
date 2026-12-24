@@ -373,7 +373,7 @@ def test_busy_timeout_from_config(project: Path) -> None:
 def test_doctor_reads_min_version_from_compat(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from harness import compat
 
-    assert compat.MIN_CLAUDE_CODE_VERSION == (2, 1, 292)
+    assert compat.MIN_CLAUDE_CODE_VERSION == (2, 1, 354)
     monkeypatch.setattr(doctor, "MIN_CLAUDE_CODE_VERSION", (999, 0, 0))
     rep = doctor.run(project, offline=True)
     assert any(lv == "FAIL" and n == "claude" and "999.0.0" in m for lv, n, m in rep.items)

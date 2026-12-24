@@ -25,9 +25,9 @@ question_set = "q1"
 pair_related_min = 0.5                # D-128: a pair of ready tasks counts as related from this Jev score (0..1)
 max_pair_calls = 30                   # D-128: Jev pair checks per plan; later unclear pairs count as related
 
-[models]                              # pins written into settings env (INTEGRATION §1.3)
-opus = "claude-opus-5-5"
-sonnet = "claude-sonnet-5-5"
+[models]                              # pins, the same IDs as in .claude/settings.json env (INTEGRATION §1.3, D-141)
+opus = "claude-opus-5-6"
+sonnet = "claude-sonnet-5-6"
 haiku = "claude-haiku-5-5"
 
 [routing]
@@ -49,7 +49,7 @@ override_min_reason_chars = 10
 review_min_tier = "sonnet"
 review_effort = "medium"
 
-[routing.supported_effort]            # all 5.5 models support every level
+[routing.supported_effort]            # Opus 5.6, Sonnet 5.6 and Haiku 5.5 support every level
 haiku = ["low", "medium", "high", "xhigh", "max"]
 sonnet = ["low", "medium", "high", "xhigh", "max"]
 opus = ["low", "medium", "high", "xhigh", "max"]

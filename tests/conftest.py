@@ -99,7 +99,7 @@ def write_transcript(path: Path, prompt: str, usages: list[tuple[str, dict[str, 
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = [{"type": "user", "message": {"role": "user", "content": prompt}}, {"type": "attachment"}]
     for mid, u in usages:
-        rec = {"type": "assistant", "message": {"id": mid, "model": "claude-sonnet-5-5", "usage": u,
+        rec = {"type": "assistant", "message": {"id": mid, "model": "claude-sonnet-5-6", "usage": u,
                                                  "content": [{"type": "text", "text": "x"}]}}
         lines.append(rec)
     path.write_text("\n".join(json.dumps(x) for x in lines) + "\n", encoding="utf-8")

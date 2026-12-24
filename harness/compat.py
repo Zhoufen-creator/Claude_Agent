@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-# Oldest Claude Code release with the hook, Agent-tool and status-line behaviour verified in the M0 spikes.
-MIN_CLAUDE_CODE_VERSION: tuple[int, int, int] = (2, 1, 292)
+# The Claude Code docs ask for this release with Opus 5.6 and Sonnet 5.6 (D-141). It also covers the hook, Agent-tool and
+# status-line behaviour verified in the M0 spikes (2.1.292).
+MIN_CLAUDE_CODE_VERSION: tuple[int, int, int] = (2, 1, 354)
 
 # The only Claude Code release the owner channel (D-126) was verified on (spike S7). Doctor check 14 WARNs below it
 # when [channel].enabled; it does not raise MIN_CLAUDE_CODE_VERSION (D-127).

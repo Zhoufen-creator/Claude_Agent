@@ -110,13 +110,17 @@ FORMER_DEFAULTS: dict[str, dict[str, Any]] = {
                        "routing.complexity_review_at_or_above": 2.0},
 }
 
+# Model pins move every time: `harness init --force` writes the template's pins into .claude/settings.json in the same
+# run, so an old one left in [models] would fail doctor's pin check (D-141).
+FORMER_PINS: dict[str, Any] = {"models.opus": "claude-opus-5-5", "models.sonnet": "claude-sonnet-5-5"}
+
 
 def _drop_former_defaults(user: dict[str, Any]) -> list[str]:
     """Remove them from `user`; returns the "table.key" names removed."""
     out = []
-    for marker, former in FORMER_DEFAULTS.items():
+    for marker, former in [("", FORMER_PINS), *FORMER_DEFAULTS.items()]:
         table, _, key = marker.rpartition(".")
-        if key in user.get(table, {}):
+        if marker and key in user.get(table, {}):
             continue
         for name, old in former.items():
             t, _, k = name.rpartition(".")

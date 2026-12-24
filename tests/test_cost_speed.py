@@ -512,6 +512,26 @@ def test_init_force_moves_old_defaults_once(tmp_path: Path) -> None:
     assert config.load(tmp_path)["summary"]["provider"] == "groq"
 
 
+def test_model_pins_are_5_6_and_init_force_moves_the_old_ones(tmp_path: Path) -> None:
+    """D-141: values equal to the 5.5 defaults move, the owner's own ID stays, and doctor's pin check passes afterwards."""
+    pins = {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6", "haiku": "claude-haiku-5-5"}
+    assert config.defaults()["models"] == pins
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    cli.init_project(tmp_path)
+    f, s = tmp_path / "harness.toml", tmp_path / ".claude" / "settings.json"
+    for p in (f, s):  # a project installed before M9
+        p.write_text(p.read_text(encoding="utf-8").replace("-5-6", "-5-5"), encoding="utf-8")
+    assert config.load(tmp_path)["models"]["opus"] == "claude-opus-5-5"
+    msgs = cli.init_project(tmp_path, force=True)
+    assert config.load(tmp_path)["models"] == pins
+    assert any("models.opus = claude-opus-5-6" in m and "models.sonnet = claude-sonnet-5-6" in m for m in msgs)
+    by = {name: (lv, msg) for lv, name, msg in doctor.run(tmp_path, offline=True).items}
+    assert by["model pins"][0] == "OK", by["model pins"]
+    f.write_text(f.read_text(encoding="utf-8").replace("claude-opus-5-6", "claude-opus-5-1"), encoding="utf-8")
+    cli.init_project(tmp_path, force=True)
+    assert config.load(tmp_path)["models"]["opus"] == "claude-opus-5-1"
+
+
 @pytest.mark.parametrize("section,key,value", [
     ("reports", "hard_max_words", 0), ("checks", "reuse_max_age_s", -1), ("checks", "lock_wait_s", "x"), ("checks", "lock_poll_s", 0),
     ("plan", "shared_warn_tasks", 0), ("plan", "chain_warn_share", 1.5), ("git", "timeout_s", 0), ("git", "exclude", "CLAUDE.md"),

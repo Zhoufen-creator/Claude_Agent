@@ -195,7 +195,7 @@ def _levels(r: doctor.Report) -> list[str]:
 
 def test_version_constants() -> None:
     assert compat.MIN_CLAUDE_CODE_VERSION_CHANNEL == (2, 1, 337)
-    assert compat.MIN_CLAUDE_CODE_VERSION == (2, 1, 292)  # unchanged
+    assert compat.MIN_CLAUDE_CODE_VERSION == (2, 1, 354)  # Opus 5.6 and Sonnet 5.6 (D-141)
 
 
 @pytest.mark.parametrize(("version", "warn"), [((2, 1, 336), True), ((2, 1, 292), True), ((2, 1, 337), False),
