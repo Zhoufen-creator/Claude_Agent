@@ -228,6 +228,19 @@
     });
   });
 
+  /* ---------- merge or leave a finished plan; the panel shows the progress when it is polled */
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest && e.target.closest("[data-plan-end]");
+    if (!btn || (btn.dataset.ask && !window.confirm(btn.dataset.ask))) return;
+    btn.disabled = true;
+    postJSON(H.base + "/plan", {action: btn.dataset.planEnd, plan_id: btn.dataset.plan}).then(function (ok) {
+      btn.disabled = false;
+      var live = document.getElementById("live");
+      if (live && window.htmx) window.htmx.trigger(live, "refresh");
+      return ok;
+    });
+  });
+
   /* ---------- navigation badges */
   function setBadge(key, n, soft) {
     var b = document.querySelector('[data-badge="' + key + '"]');

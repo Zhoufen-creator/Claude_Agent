@@ -21,7 +21,7 @@
   <div class="top">
     <span class="name">{{ p.name }}</span>
     {% if s %}
-    {% set cls = {'running': 'c-progress', 'awaiting approval': 'c-awaiting', 'done': 'c-done', 'active': 'c-ready', 'idle': 'c-idle'}[s.state] %}
+    {% set cls = {'running': 'c-progress', 'awaiting approval': 'c-awaiting', 'ready to merge': 'c-awaiting', 'done': 'c-done', 'active': 'c-ready', 'idle': 'c-idle'}[s.state] %}
     <span class="chip {{ cls }}">{{ 'working' if s.state == 'running' else s.state }}</span>
     {% else %}<span class="chip">not started</span>{% endif %}
   </div>
@@ -32,6 +32,7 @@
   <div class="facts">
     {% if s.total %}<span><b>{{ s.done }}/{{ s.total }}</b> done{% if s.abandoned %} · {{ s.abandoned }} dropped{% endif %}</span>{% elif s.plan and s.proposed %}<span><b>{{ s.proposed }}</b> tasks proposed</span>{% endif %}
     {% if s.state == 'awaiting approval' %}<span class="warn">open to review and approve</span>{% endif %}
+    {% if s.to_merge %}<span class="warn">finished: open to merge or leave</span>{% elif s.final_failed %}<span class="bad">final checks failed</span>{% endif %}
     {% if s.open_questions %}<span class="warn"><b>{{ s.open_questions }}</b> open question{{ 's' if s.open_questions > 1 }}</span>{% endif %}
     {% if s.running %}<span><b>{{ s.running }}</b> working</span>{% endif %}
     {% if s.attention %}<span class="bad"><b class="bad">{{ s.attention }}</b> need attention</span>{% endif %}

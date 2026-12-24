@@ -72,6 +72,8 @@ def of_project(d: dict[str, Any] | None, base: str) -> dict[str, Any]:
         mood = ("working", f"Đang làm: {live[0]['title']}{more}", f"{base}/tasks/{live[0]['id']}")
     elif c["attention"]:
         mood = ("failed", f"{c['attention']} task chưa ổn, cần xem lại.", f"{base}/tasks")
+    elif d["to_merge"]:
+        mood = ("plan-done", "Kế hoạch đã xong, chờ bạn merge.", base)
     elif d["total"] and c["done"] == d["total"]:
         mood = ("plan-done", "Cả kế hoạch đã nở hoa rồi!", f"{base}/tasks")
     elif d["budget"]["warnings"] and not d["budget"]["stale"]:
@@ -105,6 +107,9 @@ def of_all(items: list[dict[str, Any]]) -> dict[str, Any]:
     for i, s, base in known:
         if s["attention"]:
             return _scene("failed", f"{i['name']} có {s['attention']} task cần xem lại.", base, counts)
+    for i, s, base in known:
+        if s["to_merge"]:
+            return _scene("plan-done", f"{i['name']} đã xong kế hoạch, chờ bạn merge.", base, counts)
     if not items:
         return _scene("hello", "Chưa có project nào. Chạy harness up trong một thư mục nhé.")
     return _scene("hello", "Hôm nay mình làm project nào đây?", "", counts)

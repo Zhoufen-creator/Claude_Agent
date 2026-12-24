@@ -19,13 +19,14 @@ from typing import Any
 from urllib.parse import parse_qs
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
-from .. import config, db, owner, pin, registry
-from . import approval, moves, queries, settings, stage, stickers, summary, terminal
+from .. import config, db, finish, owner, pin, registry
+from . import approval, ending, moves, queries, settings, stage, stickers, summary, terminal
 
 HERE = Path(__file__).resolve().parent
 APP_ID = "cc-harness"
@@ -119,6 +120,7 @@ def create_app(cfg: dict[str, Any] | None = None, terminals: terminal.Terminals 
     tokens = approval.Tokens(server_cfg["dashboard"]["page_token_ttl_s"])
     # sessions live in this app instance only: a dashboard restart logs the owner out (D-125 revised)
     sessions = approval.Sessions(server_cfg["plan"]["session_idle_s"], server_cfg["plan"]["session_max_s"])
+    endings = ending.Endings()
 
     def project(pid: int) -> tuple[dict[str, Any], Path]:
         p = registry.get(pid, server_cfg)
@@ -208,9 +210,9 @@ def create_app(cfg: dict[str, Any] | None = None, terminals: terminal.Terminals 
                 except config.ConfigError as e:
                     item["problem"] = f"harness.toml error: {e}"
             items.append(item)
-        order = {"running": 0, "awaiting approval": 1, "active": 2, "idle": 3, "done": 4}
+        order = ("running", "awaiting approval", "ready to merge", "active", "idle", "done")
         items.sort(key=lambda i: (i["summary"] or {}).get("last_event") or i["last_seen_at"] or "", reverse=True)
-        items.sort(key=lambda i: order.get(i["summary"]["state"], 5) if i["summary"] else 6)  # stable
+        items.sort(key=lambda i: order.index(i["summary"]["state"]) if i["summary"] else len(order))  # stable
         return items
 
     @app.get("/p/projects", response_class=HTMLResponse)
@@ -428,6 +430,26 @@ def create_app(cfg: dict[str, Any] | None = None, terminals: terminal.Terminals 
             conn.close()
         return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 409)
 
+    @app.post("/projects/{pid}/plan")
+    async def plan_end(request: Request, pid: int) -> JSONResponse:
+        """Merge or leave a finished plan, or run its final checks again (owner session, same origin)."""
+        _, root = project(pid)
+        refused = refuse_request(request)
+        if refused:
+            return JSONResponse({"ok": False, "message": bytes(refused.body).decode()}, status_code=403)
+        if session_of(request) is None:
+            return JSONResponse({"ok": False, "login": f"/login?next=/projects/{pid}",
+                                 "message": "Log in with the owner PIN to merge or leave a plan."}, status_code=401)
+        if not (request.headers.get("content-type") or "").startswith("application/json"):
+            return JSONResponse({"ok": False, "message": "expected a JSON request"}, status_code=415)
+        try:
+            body = await request.json()
+            action, plan_id = str(body["action"]), str(body["plan_id"])
+        except (ValueError, KeyError, TypeError):
+            return JSONResponse({"ok": False, "message": "give action and plan_id"}, status_code=400)
+        ok, msg = await run_in_threadpool(endings.act, pid, root, project_cfg(root), action, plan_id)
+        return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 409)
+
     @app.get("/projects/{pid}/inbox", response_class=HTMLResponse)
     def inbox_page(request: Request, pid: int) -> HTMLResponse:
         return inbox_view(request, pid)
@@ -455,8 +477,11 @@ def create_app(cfg: dict[str, Any] | None = None, terminals: terminal.Terminals 
     def p_overview(request: Request, pid: int) -> HTMLResponse:
         _, root = project(pid)
         cfg = project_cfg(root)
-        data = with_conn(root, cfg, lambda c: queries.board(c, cfg))
+        job = endings.state(pid)  # before the data: a merge that ends in between must not show what it had half done
+        data = with_conn(root, cfg, lambda c: {**queries.board(c, cfg), "finish": finish.view(c, root, cfg),
+                                               "closed": finish.closed(c)})
         return partial(request, "p_overview.html", {"d": data, "cfg": cfg, "base": f"/projects/{pid}",
+                                                    "ending": job,
                                                     "usage": account_usage()})
 
     @app.get("/projects/{pid}/p/scene")

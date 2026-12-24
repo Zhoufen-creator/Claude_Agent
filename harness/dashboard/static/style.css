@@ -169,6 +169,7 @@ table.approval-tasks ol { margin: 0; padding-left: 18px; }
 .approval-form .actions { display: flex; gap: 8px; }
 .btn { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.finish { margin-bottom: 16px; } .finish ul { margin: 6px 0; padding-left: 20px; } .finish .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .panel > h1:first-child, .panel > h2:first-child { margin-top: 0; }
 .login-panel { max-width: 460px; }
 

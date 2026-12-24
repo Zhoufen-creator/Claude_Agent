@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .. import checks, db, landing, owner, status
+from .. import checks, db, finish, landing, owner, status
 from .. import plan as planmod
 from ..config import TIERS
 
@@ -146,10 +146,13 @@ def project_summary(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, 
     # tasks the plan dropped (abandoned) are not part of the work left: 20 of 20 done, not 20 of 21
     total = sum(n for st, n in counts.items() if st != "abandoned")
     done = counts.get("done", 0)
+    final = final_state(conn)
     if running:
         state = "running"
     elif plan and plan["status"] == planmod.PROPOSED:
         state = "awaiting approval"
+    elif final["to_merge"]:
+        state = "ready to merge"
     elif total and done == total:
         state = "done"
     elif age is not None and age <= cfg["dashboard"]["active_window_s"]:
@@ -165,7 +168,15 @@ def project_summary(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, 
             "last_event": last_ts, "warn": len(alerts["warn"]), "error": len(alerts["error"]),
             "errors": alerts["error"], "abandoned": counts.get("abandoned", 0),
             "segments": segments, "attention": groups.get("attention", 0), "proposed": proposed,
+            **final_state(conn),
             **owner_state(conn, cfg)}
+
+
+def final_state(conn: sqlite3.Connection) -> dict[str, bool]:
+    """Whether a finished plan waits for the owner to merge it, or for a replan because its final checks failed."""
+    r = finish.waiting(conn)
+    final = finish.result(r) if r else None
+    return {"to_merge": bool(final and final["passed"]), "final_failed": bool(final and not final["passed"])}
 
 
 def open_alerts(conn: sqlite3.Connection, pid: str | None, limit: int | None = None) -> list[dict[str, Any]]:
@@ -386,7 +397,7 @@ def board(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, Any]:
     titles = {c["id"]: c["title"] for c in cards}
     attention = [{**a, "title": titles.get(a["task_id"]), "message": without_id(a["message"], a["task_id"])}
                  for a in open_alerts(conn, pid, cfg["dashboard"]["board_alert_rows"])]
-    return {"plan": plan, "columns": columns, "abandoned": abandoned, "total": total, "counts": counts,
+    return {"plan": plan, "columns": columns, "abandoned": abandoned, "total": total, "counts": counts, **final_state(conn),
             "segments": segments, "budget": status.budget(conn, cfg, pid), "alerts": attention,
             "pct_done": (100 * counts["done"] / total) if total else 0, **owner_state(conn, cfg)}
 

@@ -41,6 +41,37 @@
     <div class="sub">failed checks or unclear task cards</div></div>
   {{ usage_tiles(usage, d.budget, cfg.budget) }}
 </div>
+{% if d.finish and d.finish.by_hand and ending and ending.running %}
+<section class="panel finish" aria-label="Finished plan"><p class="warn" role="status">↻ {{ ending.text }}</p></section>
+{% elif d.finish and d.finish.by_hand %}
+<section class="panel finish" aria-label="Finished plan">
+  <h2>This plan's branch was {{ 'merged' if d.finish.by_hand == 'merged' else 'deleted' }} with git</h2>
+  <p><code>{{ d.finish.branch }}</code>: the harness still counts the plan as open.</p>
+  <div class="actions"><button type="button" class="btn primary" data-plan-end="leave" data-plan="{{ d.finish.plan_id }}">Close the plan</button></div>
+</section>
+{% elif d.finish %}{% set f = d.finish %}{% set busy = ending and ending.running %}
+<section class="panel finish" aria-label="Finished plan">
+  <h2>{% if f.final and not f.final.passed %}The plan is finished, but its final checks failed{% elif f.blocked %}The plan is finished{% else %}The plan is finished and can be merged{% endif %}</h2>
+  <p>{{ f.goal }}</p>
+  <p class="small muted"><code>{{ f.branch }}</code> into <code>{{ f.base }}</code> · {{ f.commits | length }} commit{{ 's' if f.commits | length != 1 }} · {{ f.files | length }} file{{ 's' if f.files | length != 1 }} changed{% if f.base_moved %} · <code>{{ f.base }}</code> has new commits: they are brought in first, and the final checks run again{% endif %}</p>
+  {% if f.commits %}<details><summary>Commits</summary><ul>{% for c in f.commits %}<li><code>{{ c.sha }}</code> {{ c.subject }}</li>{% endfor %}</ul></details>{% endif %}
+  {% if f.files %}<details><summary>Changed files</summary><ul>{% for x in f.files %}<li><code>{{ x }}</code></li>{% endfor %}</ul></details>{% endif %}
+  {% if f.final %}<p>Final checks: {% if f.final.passed %}<strong class="ok">✓ passed</strong>{% else %}<strong class="bad">✗ {{ f.final.failed | length }} failed</strong>{% endif %}{% if f.final.outdated %} <span class="warn">(outdated)</span>{% endif %}
+    <span class="small muted">{% for c in f.final.commands %}<code>{{ c }}</code> {% else %}none are configured{% endfor %}</span></p>
+    {% for x in f.final.failed %}<details><summary><span class="bad">✗</span> <code>{{ x.check }}</code></summary><pre>{{ x.output }}</pre></details>{% endfor %}
+  {% else %}<p>Final checks: <span class="muted">not run yet</span></p>{% endif %}
+  {% if busy %}<p class="warn" role="status">↻ {{ ending.text }}</p>
+  {% elif ending and ending.ok == false %}<p class="bad" role="status">{{ ending.at | when }}: {{ ending.text }}</p>{% endif %}
+  {% if f.blocked and not busy %}<div class="callout">It cannot be merged yet:<ul>{% for b in f.blocked %}<li>{{ b }}</li>{% endfor %}</ul></div>{% endif %}
+  <div class="actions">
+    <button type="button" class="btn primary" data-plan-end="merge" data-plan="{{ f.plan_id }}"{% if busy or f.blocked %} disabled{% endif %}>Merge into {{ f.base }}</button>
+    <button type="button" class="btn" data-plan-end="checks" data-plan="{{ f.plan_id }}"{% if busy %} disabled{% endif %}>Run the final checks again</button>
+    <button type="button" class="btn" data-plan-end="leave" data-plan="{{ f.plan_id }}" data-ask="Leave the plan unmerged? The project folder goes back to {{ f.base }}. The work stays on the branch {{ f.branch }}."{% if busy %} disabled{% endif %}>Leave unmerged</button>
+  </div>
+</section>
+{% elif d.closed %}
+<p class="calm muted">{% if d.closed.closed_how == 'merged' %}This plan was merged into <code>{{ d.closed.base_branch }}</code>{% if d.closed.merged_sha %} as <code>{{ d.closed.merged_sha[:12] }}</code>{% endif %} {{ d.closed.closed_at | when }}. Nothing was pushed.{% else %}This plan was left unmerged {{ d.closed.closed_at | when }}; its work is on <code>{{ d.closed.branch }}</code>.{% endif %}</p>
+{% endif %}
 {% if d.budget.stop %}<div class="callout err" style="margin-bottom:16px"><strong>New work is paused:</strong> {{ d.budget.stop }}{% if cfg.budget.mode == 'subscription' and not d.budget.stale %} <button type="button" class="btn" data-allow-usage>Continue past the limit until it resets</button>{% endif %}</div>{% endif %}
 
 {% if p.status != 'approved' and not d.total %}
