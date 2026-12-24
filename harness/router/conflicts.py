@@ -65,8 +65,8 @@ class Held:
     reason: str
 
 
-def select(candidates: list[str], running: list[str], slots: int,
-           related: Callable[[str, str], tuple[bool, str]]) -> tuple[list[str], list[Held]]:
+def select(candidates: list[str], running: list[str], slots: int, related: Callable[[str, str], tuple[bool, str]],
+           cap_reason: str = "limits.max_parallel_writers") -> tuple[list[str], list[Held]]:
     """Greedy batch: candidates in the given order; a candidate joins when `related` says no to every running task
     and every task already chosen in this batch, while free slots remain. `related` returns (related, why).
     Returns (batch, held with reasons)."""
@@ -75,7 +75,7 @@ def select(candidates: list[str], running: list[str], slots: int,
     free = max(0, slots)
     for c in candidates:
         if len(chosen) >= free:
-            held.append(Held(c, "no free writer slot (limits.max_parallel_writers)"))
+            held.append(Held(c, f"no free writer slot ({cap_reason})"))
             continue
         blocked = None
         for other in [*running, *chosen]:

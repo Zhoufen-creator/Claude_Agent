@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import batch, brief, checks, db, gitops, owner, resume, status
+from . import batch, brief, checks, db, gitops, landing, owner, resume, status, worktree
 from . import plan as planmod
 from .router import fallback, policy
 from .router.jev_client import JevClient, JevError, build_state
@@ -202,6 +202,7 @@ def route_task(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], task_i
     if role == "work" and card.get("review") == "required":
         review_required = True
     agent = t["agent"] if role == "work" else cfg["agents"]["reviewer"]
+    iso = worktree.isolation(root, cfg, card) if role == "work" else None
     note = ({"released": f"the earlier {role} dispatch of {task_id} never started a subagent; it was released"}
             if any(r["task_id"] == task_id for r in released) else {})
     return {**note,
@@ -209,7 +210,7 @@ def route_task(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], task_i
         "model": d.model, "effort": d.effort, "source": source, "review_required": review_required,
         "signals": signals, "override_reason": d.override_reason,
         "dispatch": {
-            "subagent_type": agent, "model": d.model, "effort": d.effort,
+            "subagent_type": agent, "model": d.model, "effort": d.effort, **({"isolation": iso} if iso else {}),
             "prompt": brief.prompt(conn, root, cfg, pid, t, role, agent),
             "prompt_header": brief.header(task_id, role, attempt),
             "prompt_notes": resume.prompt_notes(conn, pid, task_id, attempt) if role == "work" else None,
@@ -244,9 +245,10 @@ def decide_task(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], task_
         return _recheck(conn, root, cfg, pid, t, reason, notes, owner_confirmed)
     new_status = None
     new_attempt = attempt
+    landed: dict[str, Any] = {}
     if action == "accept":
         missing = []
-        run = status.last_run(conn, pid, task_id, "work", attempt)
+        run = status.last_writer_run(conn, pid, task_id, attempt)
         if not run or run["outcome"] != "checks_passed":
             missing.append(f"checks have not passed for attempt {attempt}")
         if status.review_required(conn, pid, t):
@@ -257,6 +259,12 @@ def decide_task(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], task_
                 missing.append("the review verdict is fail")
         if missing:
             return err("not_acceptable", f"{task_id} cannot be accepted", missing)
+        # by its last run, not by the config: turning worktrees off must not strand work that is on a branch
+        if run and run["isolation"] == worktree.ISOLATION:
+            landed = landing.land(conn, root, cfg, pid, t)
+            if "error" in landed or not landed["merge"]["landed"]:
+                planmod.export(conn, root)
+                return landed
         new_status = "done"
     elif action == "retry":
         if st not in ("awaiting_decision", "checks_failed"):
@@ -275,8 +283,8 @@ def decide_task(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], task_
         conn.execute("UPDATE tasks SET status=?, attempt=?, updated_at=? WHERE plan_id=? AND task_id=?",
                      (new_status, new_attempt, db.now(), pid, task_id))
     planmod.export(conn, root)
-    out: dict[str, Any] = {"task_id": task_id, "status": new_status, "attempt": new_attempt}
-    if action == "accept":
+    out: dict[str, Any] = {"task_id": task_id, "status": new_status, "attempt": new_attempt, **landed}
+    if action == "accept" and not landed:
         title = t["title"]
         out["next"] = f'commit the work: git commit -m "{task_id}: {title}"'
     if action == "refine":
@@ -300,7 +308,15 @@ def _recheck(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], pid: str
         changes = json.loads(ev["details_json"] or "{}").get("changes", []) if ev else []
         return err("owner_confirmation_needed", "protected files changed during this attempt. Ask the owner whether the "
                    "changes are theirs; only after they say so, send owner_confirmed=true. Otherwise retry", changes)
-    results = checks.run_task_checks(root, cfg, list(json.loads(t["card_json"]).get("checks") or []), conn)
+    if worktree.READY_CHECK in failed:
+        return err("blocked", f"no work was done on {task_id}: its worktree could not be prepared. Retry it, or ask the owner")
+    last = status.last_writer_run(conn, pid, task_id, t["attempt"])
+    try:
+        in_worktree = last is not None and last["isolation"] == worktree.ISOLATION
+        work = worktree.ensure(conn, root, cfg, pid, task_id) if in_worktree else None
+    except (worktree.PrepareError, gitops.GitError, OSError) as e:
+        return err("blocked", f"the worktree of {task_id} could not be made again: {e}")
+    results = checks.run_task_checks(root, cfg, list(json.loads(t["card_json"]).get("checks") or []), conn, work=work)
     ok = all(r.passed for r in results)
     for name in ("docs_unchanged", "report_valid"):  # not run again: set aside, and the record says why
         if ok and name in failed:
@@ -339,10 +355,10 @@ def decide_and_continue(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any
         return out
     pid = planmod.current_plan_id(conn)
     assert pid
-    if action == "accept" and cfg["git"]["commit_on_accept"]:
+    if action == "accept" and "merge" not in out and cfg["git"]["commit_on_accept"]:
         t = status.task(conn, pid, task_id)
         assert t is not None
-        running = {r["task_id"] for r in status.running_runs(conn, cfg) if r["role"] == "work"} - {task_id}
+        running = {r["task_id"] for r in status.writers(status.running_runs(conn, cfg))} - {task_id}
         others = [f for o in status.tasks(conn, pid) if o["task_id"] in running
                   for f in json.loads(o["card_json"]).get("files") or []]
         out["commit"] = gitops.commit_task(root, cfg, f"{task_id}: {t['title']}",
@@ -408,14 +424,14 @@ def submit_review(conn: sqlite3.Connection, cfg: dict[str, Any], task_id: str, a
     return {"ok": True}
 
 
-def get_ready_batch(conn: sqlite3.Connection, cfg: dict[str, Any], jev: JevClient | None = None) -> dict[str, Any]:
+def get_ready_batch(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], jev: JevClient | None = None) -> dict[str, Any]:
     """Tasks that may be routed and dispatched now (D-131). Unclear pairs go to Jev (cached per plan)."""
     resume.release_unstarted(conn)
     pid, e = _approved_plan(conn)
     if e:
         return e
     assert pid
-    return batch.batch_for(conn, cfg, pid, jev)
+    return batch.batch_for(conn, root, cfg, pid, jev)
 
 
 _ROUTING = threading.Lock()  # MCP tools run in threads: two answers must not route the same task twice
@@ -437,10 +453,19 @@ def dispatch_batch(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], je
         if e:
             return e
         assert pid
+        try:
+            worktree.tidy(conn, root, cfg)
+        except (gitops.GitError, OSError) as e:
+            db.add_alert(conn, "warn", "worktree_kept", f"old task worktrees were not removed: {e}")
         b = status.budget(conn, cfg, pid)
         if b["stop"]:  # the guard would deny every dispatch: do not route, say why
             return {"dispatch": [], "usage_stop": b["stop"]}
-        ready = get_ready_batch(conn, cfg, jev)
+        ready = get_ready_batch(conn, root, cfg, jev)
+        batch_tasks = [t for t in status.tasks(conn, pid) if t["task_id"] in ready["batch"]]
+        if any(worktree.isolation(root, cfg, json.loads(t["card_json"])) for t in batch_tasks):
+            problem = worktree.setup_problem(root, cfg, sorted({t["agent"] for t in batch_tasks}))
+            if problem:
+                return err("worktree_setup", problem)
         out: dict[str, Any] = {"dispatch": [], "held": ready["held"], "running": ready["running"]}
         for task_id in ready["batch"]:
             t = status.task(conn, pid, task_id)
@@ -448,7 +473,9 @@ def dispatch_batch(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], je
             dec = _unused_decision(conn, pid, t)
             if dec is not None:
                 needs_review = _wants_review(dec, t)
+                iso = worktree.isolation(root, cfg, json.loads(t["card_json"]))
                 d = {"subagent_type": t["agent"], "model": dec["final_model"], "effort": dec["final_effort"],
+                     **({"isolation": iso} if iso else {}),
                      "prompt": brief.prompt(conn, root, cfg, pid, t, "work", t["agent"])}
             else:
                 r = route_task(conn, root, cfg, task_id, "work", jev=jev)
@@ -460,7 +487,8 @@ def dispatch_batch(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], je
                         {"task_id": task_id, "signals": r["signals"], "hint": r["hint"]})
                     continue
                 needs_review = r["review_required"]
-                d = {k: r["dispatch"][k] for k in ("subagent_type", "model", "effort", "prompt")}
+                d = {k: r["dispatch"][k] for k in ("subagent_type", "model", "effort", "isolation", "prompt")
+                     if k in r["dispatch"]}
             out["dispatch"].append({"task_id": task_id, "review_required": needs_review, "agent": d})
         if b["warnings"]:
             out["usage_warnings"] = b["warnings"]

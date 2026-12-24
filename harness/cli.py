@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config
+from .hooks import HOOKS
 
 
 def _root(args: argparse.Namespace) -> Path:
@@ -339,9 +340,12 @@ def cmd_trim(args: argparse.Namespace) -> int:
         print("usage: harness trim -n N -- <command> [args...]", file=sys.stderr)
         return 2
     exe = shutil.which(command[0]) or command[0]
+    # in a task's worktree the worker's own test runs must import that folder's code, as the harness's runs do
+    root = config.find_root()
+    work = config.work_folder(Path.cwd(), root)
     try:
         proc = subprocess.run([exe, *command[1:]], shell=False, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              stdin=subprocess.DEVNULL)
+                              stdin=subprocess.DEVNULL, env=checks.import_env(work) if work != root else None)
     except OSError as e:
         print(f"harness trim: could not run {command[0]}: {e}", file=sys.stderr)
         return 127
@@ -355,7 +359,7 @@ def cmd_trim(args: argparse.Namespace) -> int:
 def cmd_check(args: argparse.Namespace) -> int:
     """Run a task card's checks as the subagent-stop hook will. A pass is kept, so the hook (and a reviewer) does not
     run the check again while no file changes."""
-    from . import checks, db, status
+    from . import checks, db, status, worktree
     from . import plan as planmod
 
     root = _root(args)
@@ -371,7 +375,10 @@ def cmd_check(args: argparse.Namespace) -> int:
         if not cmds:
             print(f"{args.task_id} has no checks on its card")
             return 0
-        results = checks.run_task_checks(root, cfg, cmds, conn, fresh=args.fresh)
+        assert pid
+        # the task's own worktree, also when the command was typed in another folder
+        work = worktree.folder(conn, root, pid, args.task_id) or config.work_folder(Path.cwd(), root)
+        results = checks.run_task_checks(root, cfg, cmds, conn, fresh=args.fresh, work=work)
     finally:
         conn.close()
     for r in results:
@@ -500,8 +507,7 @@ def build_parser() -> argparse.ArgumentParser:
     d.set_defaults(fn=cmd_doctor)
 
     h = sub.add_parser("hook", help="hook entrypoint (used by .claude/settings.json)")
-    h.add_argument("name", choices=["guard-agent", "trim-check", "record", "subagent-start", "subagent-stop",
-                                    "session-start"])
+    h.add_argument("name", choices=HOOKS)
     h.set_defaults(fn=cmd_hook)
 
     tr = sub.add_parser("trim", help="run a check command and print only the last lines of its output (D-129)")

@@ -17,7 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .. import db, owner, resume, status
+from .. import db, gitops, owner, resume, status, worktree
 from .. import plan as planmod
 from ..dashboard.queries import COLUMN_OF, COLUMNS
 
@@ -42,7 +42,14 @@ def move(root: Path, cfg: dict[str, Any], task_id: str, to: str) -> tuple[bool, 
         return False, "this project has no harness database yet"
     conn = db.connect(root, cfg)
     try:
-        return _move(conn, task_id, to)
+        ok, msg = _move(conn, task_id, to)
+        pid = planmod.current_plan_id(conn)
+        if ok and pid:
+            try:  # like an interrupted run: the work goes to the task branch, and the next run continues from it
+                worktree.release(conn, root, cfg, pid, task_id)
+            except (gitops.GitError, OSError) as e:
+                db.add_alert(conn, "warn", "worktree_kept", f"{task_id}: its worktree was not removed: {e}", task_id)
+        return ok, msg
     finally:
         conn.close()
 

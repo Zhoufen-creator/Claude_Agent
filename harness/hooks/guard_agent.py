@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from .. import batch, brief, db, resume, status
+from .. import batch, brief, db, resume, status, worktree
 from .. import context as ctx
 from .. import plan as planmod
 from .. import platform as plat
@@ -23,15 +23,16 @@ def deny(reason: str) -> dict[str, Any]:
                                    "permissionDecisionReason": f"[harness guard] {reason}"}}
 
 
-def _related_running(conn: sqlite3.Connection, cfg: dict[str, Any], pid: str, task_id: str,
+def _related_running(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], pid: str, task_id: str,
                      writers: list[dict[str, Any]]) -> str | None:
     """A writer may not start while a related writer runs (D-131). Never asks Jev: an unchecked unclear pair is related."""
     others = [w["task_id"] for w in writers if w["task_id"] != task_id]
     if not others:
         return None
     _rows, cards, deps = batch.plan_cards(conn, pid)
+    alone = worktree.alone(root, cfg, {tid: cards[tid] for tid in (task_id, *others) if tid in cards})
     for other in others:
-        related, why = batch.relation(conn, cfg, pid, task_id, other, cards, deps, allow_ask=False)
+        related, why = batch.relation(conn, cfg, pid, task_id, other, cards, deps, allow_ask=False, alone=alone)
         if related:
             return (f"{task_id} is related to running {other} ({why}): dispatch it after {other} is done. "
                     "Call get_ready_batch and dispatch only its batch.")
@@ -190,15 +191,27 @@ def evaluate(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload:
         return deny(f"route_task decided model={dec['final_model']!r}, effort={dec['final_effort']!r} for {task_id}; "
                     f"dispatch with exactly those values (got model={model!r}, effort={effort!r}). To go higher, call "
                     "route_task again with an override and a reason.")
+    want_iso = worktree.isolation(root, cfg, card) if role == "work" else None
+    got_iso = ti.get("isolation") or None
+    if got_iso != want_iso:
+        if want_iso:
+            return deny(f"{task_id} works in its own git worktree: dispatch it with isolation={want_iso!r}, as in the "
+                        "dispatch entry of get_ready_batch.")
+        return deny(f"{task_id} ({role}) runs in the project folder: dispatch it without isolation (got {got_iso!r}).")
+    if want_iso:
+        problem = worktree.setup_problem(root, cfg, [t["agent"]])
+        if problem:
+            return deny(problem)
 
     # 9. concurrency
     running = status.running_runs(conn, cfg)
     if role == "work":
-        writers = [r for r in running if r["role"] == "work"]
-        if len(writers) >= limits["max_parallel_writers"]:
-            return deny(f"{len(writers)} writer subagent(s) running (max_parallel_writers={limits['max_parallel_writers']}):"
+        writers = status.writers(running)
+        cap, why = status.writer_cap(conn, cfg)
+        if len(writers) >= cap:
+            return deny(f"{len(writers)} writer subagent(s) running ({why}):"
                         f" wait for {', '.join(str(w['task_id']) for w in writers)} to finish.")
-        clash = _related_running(conn, cfg, pid, task_id, writers)
+        clash = _related_running(conn, root, cfg, pid, task_id, writers)
         if clash:
             return deny(clash)
     else:
@@ -223,20 +236,19 @@ def evaluate(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload:
                         "dispatch each task once and check get_status.")
         if role == "work":
             # re-check under the write lock: a parallel guard may have opened a writer run meanwhile
-            writers = [r for r in status.running_runs(conn, cfg) if r["role"] == "work"]
-            if len(writers) >= limits["max_parallel_writers"]:
+            writers = status.writers(status.running_runs(conn, cfg))
+            if len(writers) >= cap:
                 conn.execute("UPDATE routing_decisions SET consumed_at=NULL WHERE id=?", (dec["id"],))
-                return deny(f"{len(writers)} writer subagent(s) running (max_parallel_writers="
-                            f"{limits['max_parallel_writers']}): wait for one to finish.")
-            clash = _related_running(conn, cfg, pid, task_id, writers)
+                return deny(f"{len(writers)} writer subagent(s) running ({why}): wait for one to finish.")
+            clash = _related_running(conn, root, cfg, pid, task_id, writers)
             if clash:
                 conn.execute("UPDATE routing_decisions SET consumed_at=NULL WHERE id=?", (dec["id"],))
                 return deny(clash)
         conn.execute(
             "INSERT INTO runs(plan_id, task_id, role, attempt, decision_id, session_id, tool_use_id, agent_type, model,"
-            " effort, started_at, outcome, protected_snapshot) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " effort, started_at, outcome, protected_snapshot, isolation) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (pid, task_id, role, t["attempt"], dec["id"], session, tool_use_id, sub, model, effort, db.now(),
-             "dispatched", snap))
+             "dispatched", snap, want_iso))
         conn.execute("UPDATE tasks SET status=?, updated_at=? WHERE plan_id=? AND task_id=?",
                      ("running" if role == "work" else "reviewing", db.now(), pid, task_id))
     return None

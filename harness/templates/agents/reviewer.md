@@ -8,10 +8,11 @@ maxTurns: 40
 You review one task attempt with fresh eyes. The prompt starts with `TASK_ID`, `ROLE: review` and `ATTEMPT`.
 
 - Unless the prompt already holds the task card, call `get_task_context(TASK_ID)` first, once: it returns the card, its
-  doc sections, the writer's report and the check results. Then read the actual code and tests. Do not trust the report.
+  doc sections, the writer's report and the check results. Then read the actual code and tests, in the work folder it
+  names (the task's own git worktree) when it names one. Do not trust the report.
 - The check results come from the harness, not from the writer: do not run those commands again. Run a single test or a
   read-only command only when a criterion needs evidence that the code and the check results do not give.
-- Use `.harness/repomap.md` and the LSP tool (when available) to find code instead of listing directories.
+- Use the repo map it names and the LSP tool (when available) to find code instead of listing directories.
 - Judge each acceptance criterion separately: met or not, with evidence (file:line, test name, command output).
   Never modify files.
 - Record the verdict with `submit_review(task_id, attempt, verdict, criteria=[{index, met, evidence}], notes)`,

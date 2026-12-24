@@ -161,8 +161,9 @@ def problems(entries: list[Any], root: Path, cfg: dict[str, Any], dep_files: set
     return out
 
 
-def section(root: Path, cfg: dict[str, Any], entries: list[Any] | None) -> str:
-    """The `## Context` section the guard adds to work and review prompts (ARCHITECTURE §8.3).
+def section(root: Path, cfg: dict[str, Any], entries: list[Any] | None, work: Path | None = None) -> str:
+    """The `## Context` section of a task's brief (ARCHITECTURE §8.3). `work`: the task's worktree. It lacks files git
+    does not track (the repo map, often docs/), so those are named by their path in the project folder.
 
     Never raises: an entry that does not resolve becomes a line naming it (ARCHITECTURE §12).
     """
@@ -176,8 +177,10 @@ def section(root: Path, cfg: dict[str, Any], entries: list[Any] | None) -> str:
             ref = parse_ref(entry)
             if ref is None:
                 rel = plat.to_posix_rel(entry.strip())
-                if rel and (root / rel).is_file():
+                if rel and ((work or root) / rel).is_file():
                     files.append(rel)
+                elif rel and (root / rel).is_file():
+                    files.append((root / rel).as_posix())
                 else:
                     unresolved.append(entry)
                 continue
@@ -208,7 +211,8 @@ def section(root: Path, cfg: dict[str, Any], entries: list[Any] | None) -> str:
         parts.append("Not found when this task was dispatched (renamed or deleted since the plan): "
                      + "; ".join(unresolved))
         parts.append("")
-    parts.append(REPOMAP_LINE)
+    parts.append(REPOMAP_LINE if work is None else REPOMAP_LINE.replace(
+        REPOMAP_REL, (root / REPOMAP_REL).as_posix()))
     return "\n".join(parts).rstrip() + "\n"
 
 

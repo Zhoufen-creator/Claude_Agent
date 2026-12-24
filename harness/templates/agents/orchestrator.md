@@ -32,7 +32,8 @@ or .claude/**.
    owner's reason as `EVIDENCE` (it holds the per-task comments).
 3. Call `get_ready_batch`, then loop until it reports `plan_finished` or nothing is running and nothing can start:
    1. Dispatch every entry of `dispatch`: one `Agent` call each, all in one message so that they run in parallel, with
-      exactly the `subagent_type`, `model`, `effort` and `prompt` under `agent`. Remember its `review_required`.
+      exactly the `subagent_type`, `model`, `effort`, `isolation` (when it is there) and `prompt` under `agent`. Remember
+      its `review_required`.
       The entries are already routed; do not call `route_task` for them.
    2. On `needs_refinement`, use the
       `task-card` skill, fix the card yourself following the returned `hint`, and send only that card with

@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from . import checks, db, resume, status
+from . import checks, db, gitops, resume, status, worktree
 from . import context as ctx
 
 TOOL = "mcp__harness__get_task_context"
@@ -97,12 +97,65 @@ def _review(conn: sqlite3.Connection, root: Path, plan_id: str, t: dict[str, Any
     return [*out, ""]
 
 
+def _work_folder(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_id: str, t: dict[str, Any],
+                 role: str) -> tuple[Path | None, list[str]]:
+    """The task's worktree and what the subagent must know about it; (None, []) for work in the project folder."""
+    work: Path | None = None
+    if role == "review":
+        last = status.last_writer_run(conn, plan_id, t["task_id"], t["attempt"])
+        if last is None or last["isolation"] != worktree.ISOLATION:
+            return None, []
+        try:
+            work = worktree.ensure(conn, root, cfg, plan_id, t["task_id"])
+        except (worktree.PrepareError, gitops.GitError, OSError) as e:
+            r = worktree.row(conn, plan_id, t["task_id"])
+            return None, ["## Work folder", "", f"The worktree could not be made ({e}). The work is on branch "
+                                                f"`{r['branch'] if r else '?'}`: read it with `git show <branch>:<file>`.", ""]
+    else:
+        run = db.one(conn, "SELECT worktree FROM runs WHERE plan_id=? AND task_id=? AND role != 'review' AND ended_at IS NULL"
+                           " ORDER BY id DESC LIMIT 1", (plan_id, t["task_id"]))
+        work = Path(run["worktree"]) if run and run["worktree"] else None
+    r = worktree.row(conn, plan_id, t["task_id"])
+    if r is None or r["landed_sha"]:
+        return None, []
+    ref = worktree.plan_ref(conn, root, cfg, plan_id)
+    out = ["## Work folder", ""]
+    if work is None:  # the task runs in the project folder now (its files changed, or worktrees were turned off)
+        return None, [*out, f"An earlier run of this task worked on branch `{r['branch']}`: `git diff {ref}...{r['branch']}` "
+                            "shows its changes. Bring over what you need with `git restore --source=<branch> <file>`.", ""]
+    if role == "review":
+        out.append(f"The work is in the git worktree `{work.as_posix()}` (branch `{r['branch']}`), not in the project "
+                   f"folder: read the files there. `git -C \"{work.as_posix()}\" diff {ref}...HEAD` shows what the task changed.")
+        return work, [*out, ""]
+    out.append(f"You work in `{work.as_posix()}`, a git worktree of the project on branch `{r['branch']}`. Paths are "
+               "relative to it; change files only there. The harness commits what you changed when you finish: do not "
+               "commit, switch branches, merge or push.")
+    links, _copies = worktree.attached(root, cfg)
+    if links:
+        out.append(f"{', '.join(f'`{x}`' for x in links)}: shared with the project folder. Do not install, update or "
+                   "delete packages.")
+    if gitops.run(work, cfg["git"]["timeout_s"], "diff", "--quiet", f"{ref}...HEAD")[0] != 0:
+        out.append(f"The branch already holds work of an earlier run: `git diff {ref}...HEAD` shows it.")
+    return work, [*out, "", *_merge(r)]
+
+
+def _merge(r: dict[str, Any]) -> list[str]:
+    """What a merge of the plan branch into the task's branch left for the worker."""
+    if r["failure"] != worktree.CONFLICT:
+        return []
+    files = json.loads(r["failure_json"] or "{}").get("files", [])
+    return ["## Merge", "", "Other tasks landed on the plan branch since this one started. Merging them in left conflicts in: "
+            + ", ".join(f"`{f}`" for f in files) + ". Resolve them first: keep what both sides want, and leave no "
+            "`<<<<<<<` or `>>>>>>>` line.", ""]
+
+
 def text(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_id: str, t: dict[str, Any], role: str) -> str:
     card = json.loads(t["card_json"])
-    lines = [f"# {t['task_id']} {t['title']} ({role}, attempt {t['attempt']})", "", *_card(t, card, role)]
+    work, where = _work_folder(conn, root, cfg, plan_id, t, role)
+    lines = [f"# {t['task_id']} {t['title']} ({role}, attempt {t['attempt']})", "", *_card(t, card, role), *where]
     if role == "review":
         lines += _review(conn, root, plan_id, t)
-    lines.append(ctx.section(root, cfg, card.get("context")))
+    lines.append(ctx.section(root, cfg, card.get("context"), work))
     if role == "work":
         lines += _notes(conn, plan_id, t)
     return "\n".join(lines).rstrip() + "\n"

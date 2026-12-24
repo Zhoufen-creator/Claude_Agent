@@ -16,10 +16,13 @@ INTERRUPTED = "interrupted"
 OPEN_RUN = ("dispatched", "running")
 RESET_SOURCES = ("startup", "resume")
 ORCHESTRATOR = "orchestrator"
+WHO = {"work": "writer", "merge": "merge fix", "review": "reviewer"}
 
 # Contract text from ARCHITECTURE §5.2 step 4, returned as route_task's dispatch.prompt_notes.
 PROMPT_NOTE = ("The previous run of this attempt was interrupted before it finished. Files may be half-changed: "
                "start with `git status` and `git diff`, then finish or redo the work.")
+PROMPT_NOTE_BRANCH = ("The previous run of this attempt was interrupted before it finished. What it changed is committed on "
+                      "the task's branch (see Work folder) and may be half-done: look at it, then finish or redo the work.")
 
 
 def is_orchestrator_start(payload: dict[str, Any]) -> bool:
@@ -37,7 +40,7 @@ def reset_interrupted(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         ts = db.now()
         for r in runs:
             conn.execute("UPDATE runs SET outcome=?, ended_at=? WHERE id=?", (INTERRUPTED, ts, r["id"]))
-            if r["role"] not in ("work", "review") or not r["task_id"] or not r["plan_id"]:
+            if r["role"] == "free" or not r["task_id"] or not r["plan_id"]:
                 continue  # free agents (planner, Explore): the run outcome is all that changes
             t = db.one(conn, "SELECT status, attempt FROM tasks WHERE plan_id=? AND task_id=?", (r["plan_id"], r["task_id"]))
             if t is None:
@@ -46,13 +49,15 @@ def reset_interrupted(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             # A writer's task is stored as `pending`, like a retry: its dependencies are done, so it derives `ready`.
             if r["role"] == "work" and t["status"] == "running":
                 stored, new = "pending", "ready"
+            elif r["role"] == "merge" and t["status"] == "running":
+                stored = new = "merge_failed"
             elif r["role"] == "review" and t["status"] == "reviewing":
                 stored = new = "awaiting_decision"
             else:
                 continue
             conn.execute("UPDATE tasks SET status=?, updated_at=? WHERE plan_id=? AND task_id=?",
                          (stored, ts, r["plan_id"], r["task_id"]))
-            who = "writer" if r["role"] == "work" else "reviewer"
+            who = WHO[r["role"]]
             conn.execute("INSERT INTO alerts(ts, level, kind, task_id, message) VALUES (?,?,?,?,?)",
                          (ts, "warn", "run_interrupted", r["task_id"],
                           f"{r['task_id']} attempt {t['attempt']}: the {who} run was interrupted by a closed session; "
@@ -64,10 +69,12 @@ def reset_interrupted(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 def prompt_notes(conn: sqlite3.Connection, plan_id: str, task_id: str, attempt: int) -> str | None:
     """The note for a work dispatch when the writer run before it, in this attempt, was interrupted. The open run (the
     subagent asking for its brief) and dispatches that never started are not the run before it."""
-    last = db.one(conn, "SELECT outcome FROM runs WHERE plan_id=? AND task_id=? AND role='work' AND attempt=?"
+    last = db.one(conn, "SELECT outcome, worktree FROM runs WHERE plan_id=? AND task_id=? AND role='work' AND attempt=?"
                         " AND ended_at IS NOT NULL AND outcome != ? ORDER BY id DESC LIMIT 1",
                   (plan_id, task_id, attempt, NOT_STARTED))
-    return PROMPT_NOTE if last and last["outcome"] == INTERRUPTED else None
+    if not last or last["outcome"] != INTERRUPTED:
+        return None
+    return PROMPT_NOTE_BRANCH if last["worktree"] else PROMPT_NOTE
 
 
 def plan_in_progress(conn: sqlite3.Connection) -> str | None:
@@ -99,7 +106,7 @@ def startup_text(conn: sqlite3.Connection, cfg: dict[str, Any], moved: list[dict
     lines = [first]
     if moved:
         lines.append("Interrupted runs reset: " + ", ".join(
-            f"{m['task_id']} ({'writer' if m['role'] == 'work' else 'reviewer'}, attempt {m['attempt']}) -> {m['status']}"
+            f"{m['task_id']} ({WHO[m['role']]}, attempt {m['attempt']}) -> {m['status']}"
             for m in moved))
     lines.append(status.digest(conn, cfg, header=False))
     return "\n".join(lines)
@@ -175,19 +182,21 @@ def release_unstarted(conn: sqlite3.Connection, task_id: str | None = None, role
             conn.execute("UPDATE runs SET outcome=?, ended_at=? WHERE id=?", (NOT_STARTED, ts, r["id"]))
             if r["decision_id"]:
                 conn.execute("UPDATE routing_decisions SET consumed_at=NULL WHERE id=?", (r["decision_id"],))
-            if r["role"] not in ("work", "review") or not r["task_id"] or not r["plan_id"]:
+            if r["role"] == "free" or not r["task_id"] or not r["plan_id"]:
                 out.append({"task_id": None, "role": r["role"], "agent_type": r["agent_type"]})
                 continue
             t = db.one(conn, "SELECT status FROM tasks WHERE plan_id=? AND task_id=?", (r["plan_id"], r["task_id"]))
             moved = None
             if r["role"] == "work" and t and t["status"] == "running":
                 moved = "routed"
+            elif r["role"] == "merge" and t and t["status"] == "running":
+                moved = "merge_failed"
             elif r["role"] == "review" and t and t["status"] == "reviewing":
                 moved = "awaiting_decision"
             if moved:
                 conn.execute("UPDATE tasks SET status=?, updated_at=? WHERE plan_id=? AND task_id=?",
                              (moved, ts, r["plan_id"], r["task_id"]))
-            who = "writer" if r["role"] == "work" else "reviewer"
+            who = WHO[r["role"]]
             now_status = moved or (t["status"] if t else "unchanged")
             conn.execute("INSERT INTO alerts(ts, level, kind, task_id, message) VALUES (?,?,?,?,?)",
                          (ts, "warn", "dispatch_not_started", r["task_id"],

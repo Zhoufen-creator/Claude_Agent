@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from .. import checks, db
+from .. import checks, db, gitops, worktree
 from .. import platform as plat
 from .correlate import find_run
 from .record import record
@@ -86,10 +86,19 @@ def handle(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: d
     results: list[checks.CheckResult] = []
     docs = checks.docs_unchanged(root, run.get("protected_snapshot"), cfg)
     results.append(docs)
-    results.append(checks.report_valid(root, cfg, run["task_id"], run["attempt"]))
-    if docs.passed:
-        results.extend(checks.run_task_checks(root, cfg, list(card.get("checks", [])), conn))
+    work = Path(run["worktree"]) if run["worktree"] else root
+    if run["isolation"] == worktree.ISOLATION and not run["worktree"]:
+        results.append(_no_worktree(conn, run))
+    else:
+        results.append(checks.report_valid(root, cfg, run["task_id"], run["attempt"]))
+        if work != root:
+            results += _conflicts_left(conn, run, work)
+        if docs.passed and all(r.name != RESOLVED for r in results):
+            results.extend(checks.run_task_checks(root, cfg, list(card.get("checks", [])), conn, work=work))
     failed = [r for r in results if not r.passed]
+    hopeless = not docs.passed or any(r.name == worktree.READY_CHECK and r.status == "error" for r in failed)
+    if work != root and (not failed or hopeless or run["fix_rounds"] >= c["max_fix_rounds"]):
+        _save_work(conn, root, cfg, run)
 
     with db.tx(conn):
         for r in results:
@@ -107,15 +116,53 @@ def handle(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: d
             _set_task(conn, run, "checks_failed")
             db.add_alert(conn, "error", "protected_path_violation", f"{run['task_id']}: {docs.output}", run["task_id"])
             return None
-        if fix_round < c["max_fix_rounds"]:
+        if fix_round < c["max_fix_rounds"] and not hopeless:
             conn.execute("UPDATE runs SET fix_rounds=? WHERE id=?", (fix_round + 1, run["id"]))
             return {"decision": "block", "reason": _feedback(failed, fix_round + 1, c)}
         _finish(conn, run["id"], "checks_failed")
         _set_task(conn, run, "checks_failed")
-        db.add_alert(conn, "warn", "checks_failed",
-                     f"{run['task_id']} attempt {run['attempt']}: checks still failing after {c['max_fix_rounds']} fix "
-                     f"rounds ({', '.join(r.name for r in failed)})", run["task_id"])
+        if not hopeless:  # else the reason has its own alert
+            db.add_alert(conn, "warn", "checks_failed",
+                         f"{run['task_id']} attempt {run['attempt']}: checks still failing after {c['max_fix_rounds']} fix "
+                         f"rounds ({', '.join(r.name for r in failed)})", run["task_id"])
         return None
+
+
+RESOLVED = "merge_resolved"
+
+
+def _no_worktree(conn: sqlite3.Connection, run: dict[str, Any]) -> checks.CheckResult:
+    """A writer whose worktree was never tied to its task: preparing it failed (the harness says why; no fix round helps),
+    or it never asked for its task."""
+    ev = db.one(conn, "SELECT details_json FROM evals WHERE run_id=? AND name=? ORDER BY id DESC LIMIT 1",
+                (run["id"], worktree.READY_CHECK))
+    if ev:
+        return checks.CheckResult(worktree.READY_CHECK, False, "error", json.loads(ev["details_json"])["output"])
+    return checks.CheckResult(worktree.READY_CHECK, False, "failed",
+                              f"You did not call mcp__harness__get_task_context(\"{run['task_id']}\"), so your folder is not "
+                              "on the task's branch and nothing can be checked. Call it now, compare your work with the "
+                              "task it returns, and finish again.")
+
+
+def _conflicts_left(conn: sqlite3.Connection, run: dict[str, Any], work: Path) -> list[checks.CheckResult]:
+    """A failed result while files that were in conflict still hold conflict markers; nothing when all are resolved."""
+    left = worktree.unresolved(conn, run["plan_id"], run["task_id"], work)
+    if not left:
+        return []
+    return [checks.CheckResult(RESOLVED, False, "failed", "conflict markers are left in: " + ", ".join(left)
+                               + ". Resolve them, keeping what both sides want.")]
+
+
+def _save_work(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], run: dict[str, Any]) -> None:
+    """Commit the writer's work to its task branch. A problem does not undo the run: accepting the task tries again."""
+    try:
+        saved = worktree.save(conn, root, cfg, run["plan_id"], run["task_id"])
+    except (gitops.GitError, OSError) as e:
+        db.add_alert(conn, "error", "work_not_committed", f"{run['task_id']}: its changes could not be committed to its "
+                                                          f"branch: {e}", run["task_id"])
+        return
+    if saved and not saved.unresolved:
+        worktree.resolved(conn, run["plan_id"], run["task_id"])
 
 
 def recorded_handback(conn: sqlite3.Connection | None, agent_id: str | None) -> str | None:

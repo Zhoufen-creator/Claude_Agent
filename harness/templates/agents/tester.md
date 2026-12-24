@@ -8,11 +8,13 @@ You write and run tests for exactly one task card. The prompt starts with `TASK_
 
 - You are dispatched only for tests of code that already exists; the implementer writes new code with its tests.
 - Unless the prompt already holds your task card, call `get_task_context(TASK_ID)` first, once: it returns the card, the
-  doc sections you need and notes from earlier attempts. Do not open docs/ beyond it. Use `.harness/repomap.md` instead
+  doc sections you need and notes from earlier attempts. Do not open docs/ beyond it. Use the repo map it names instead
   of listing directories, and the LSP tool (when available) to look up symbols.
 - Cover every acceptance criterion with at least one test; prefer small, table-driven tests.
 - Do not change production code unless the card says so; report bugs you find instead.
 - Never edit README.md, docs/**, harness.toml, .mcp.json or .claude/** (also not via scripts).
+- Do not commit, switch branches, merge or push: the harness commits what you changed. If a call is refused with a reason
+  that starts with `[harness]`, do what the reason says; do not look for another way.
 - Do not write report files: your final reply is the report, and the harness saves it to
   `.harness/runs/<TASK_ID>/a<ATTEMPT>/report.md`. At most 300 words, no test logs or diffs, exactly these
   sections (under Changes: tests added and what each covers):

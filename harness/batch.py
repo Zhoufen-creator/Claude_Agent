@@ -3,6 +3,7 @@
 `relation` decides one pair: the rules of `router/conflicts.py` first; an unclear pair uses the cache in
 `pair_relations`, else Jev (`allow_ask=True`, only from `get_ready_batch`). The guard hook calls it with
 `allow_ask=False`, so a hook never spends a Jev call: an unclear pair the orchestrator did not check is related.
+With a worktree per writer (D-144) an unclear pair simply runs together: the checks after merging catch what goes wrong.
 """
 
 from __future__ import annotations
@@ -10,9 +11,10 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from pathlib import Path
 from typing import Any
 
-from . import db, status
+from . import db, status, worktree
 from .router import conflicts
 from .router.jev_client import JevClient, JevError, JevNoKey, build_state
 
@@ -57,13 +59,18 @@ def jev_alert(conn: sqlite3.Connection, pid: str, e: JevError, message: str, tas
 
 def relation(conn: sqlite3.Connection, cfg: dict[str, Any], pid: str, a: str, b: str,
              cards: dict[str, dict[str, Any]], deps: dict[str, list[str]], *, allow_ask: bool,
-             jev: JevClient | None = None) -> tuple[bool, str]:
-    """(related, why) for the pair (a, b)."""
+             jev: JevClient | None = None, alone: dict[str, str] | None = None) -> tuple[bool, str]:
+    """(related, why) for the pair (a, b). `alone`: `worktree.alone` of these cards."""
+    for x in (a, b):
+        if alone and x in alone:
+            return True, f"{x} {alone[x]}, so it runs alone in the project folder"
     rule = conflicts.rule_relation(a, b, cards, deps)
     if rule == conflicts.DEPENDENCY:
         return True, "one depends on the other"
     if rule == conflicts.FILES:
         return True, "they share files"
+    if worktree.active(cfg):
+        return False, "each works in its own worktree"
     hit = _cached(conn, pid, a, b, cards)
     if hit is not None:
         why = "Jev says related" if hit["related"] else "Jev says independent"
@@ -107,16 +114,17 @@ def _ask_jev(conn: sqlite3.Connection, cfg: dict[str, Any], pid: str, a: str, b:
     return related, why
 
 
-def batch_for(conn: sqlite3.Connection, cfg: dict[str, Any], pid: str, jev: JevClient | None = None) -> dict[str, Any]:
+def batch_for(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], pid: str, jev: JevClient | None = None) -> dict[str, Any]:
     """The tasks that may be routed and dispatched now, plus the held ones and why (D-131)."""
     rows, cards, deps = plan_cards(conn, pid)
-    running = [r["task_id"] for r in status.running_runs(conn, cfg) if r["role"] == "work"]
-    cap = int(cfg["limits"]["max_parallel_writers"])
+    running = [r["task_id"] for r in status.writers(status.running_runs(conn, cfg))]
+    cap, why = status.writer_cap(conn, cfg)
     candidates = [r["task_id"] for r in rows if r["effective_status"] in ("ready", "routed")]
+    alone = worktree.alone(root, cfg, {tid: cards[tid] for tid in {*candidates, *running} if tid in cards})
 
     def related(a: str, b: str) -> tuple[bool, str]:
-        return relation(conn, cfg, pid, a, b, cards, deps, allow_ask=True, jev=jev)
+        return relation(conn, cfg, pid, a, b, cards, deps, allow_ask=True, jev=jev, alone=alone)
 
-    chosen, held = conflicts.select(candidates, running, cap - len(running), related)
+    chosen, held = conflicts.select(candidates, running, cap - len(running), related, why)
     return {"plan_id": pid, "max_parallel_writers": cap, "running": running, "batch": chosen,
             "held": [{"task_id": h.task_id, "reason": h.reason} for h in held]}

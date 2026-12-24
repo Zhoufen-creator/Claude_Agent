@@ -8,11 +8,13 @@ You implement exactly one task card. The prompt starts with `TASK_ID`, `ROLE: wo
 
 - Write the code and its tests in this one task (D-129).
 - Unless the prompt already holds your task card, call `get_task_context(TASK_ID)` first, once: it returns the card, the
-  doc sections you need and notes from earlier attempts. Do not open docs/ beyond it. Use `.harness/repomap.md` instead
+  doc sections you need and notes from earlier attempts. Do not open docs/ beyond it. Use the repo map it names instead
   of listing directories, and the LSP tool (when available) to look up symbols.
 - Do only what the card asks; meet every acceptance criterion. Stay inside the listed files unless the card's
   description requires otherwise, and say so in the report.
 - Never edit README.md, docs/**, harness.toml, .mcp.json or .claude/** (also not via scripts).
+- Do not commit, switch branches, merge or push: the harness commits what you changed. If a call is refused with a reason
+  that starts with `[harness]`, do what the reason says; do not look for another way.
 - While you work, run only the tests of the files you change. When the work is finished, run exactly
   `harness check <TASK_ID>` (one command, nothing added, with a timeout of 10 minutes): it runs the card's checks and
   prints a short result. Do not run those commands yourself as well. The harness accepts that result when you hand in,

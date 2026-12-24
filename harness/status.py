@@ -11,6 +11,7 @@ from . import db, owner
 from . import plan as planmod
 
 ACTIVE_RUN = ("dispatched", "running")
+WRITER_ROLES = ("work", "merge")  # a merge fix changes files like any writer (D-145)
 
 
 def effective_status(task: dict[str, Any], done_ids: set[str]) -> str:
@@ -48,6 +49,18 @@ def last_run(conn: sqlite3.Connection, plan_id: str, task_id: str, role: str, at
                       (plan_id, task_id, role))
     return db.one(conn, "SELECT * FROM runs WHERE plan_id=? AND task_id=? AND role=? AND attempt=? ORDER BY id DESC LIMIT 1",
                   (plan_id, task_id, role, attempt))
+
+
+def last_writer_run(conn: sqlite3.Connection, plan_id: str, task_id: str, attempt: int) -> dict[str, Any] | None:
+    """The run that last changed the task's files in this attempt: its writer, or a merge fix after it. Dispatches that
+    never started and interrupted merge fixes changed nothing about the result."""
+    return db.one(conn, "SELECT * FROM runs WHERE plan_id=? AND task_id=? AND attempt=? AND (role='work' OR (role='merge'"
+                        " AND outcome NOT IN ('not_started','interrupted'))) ORDER BY id DESC LIMIT 1",
+                  (plan_id, task_id, attempt))
+
+
+def writers(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [r for r in runs if r["role"] in WRITER_ROLES]
 
 
 def check_summary(conn: sqlite3.Connection, run_id: int | None) -> dict[str, Any] | None:
@@ -241,6 +254,22 @@ def budget(conn: sqlite3.Connection, cfg: dict[str, Any], plan_id: str | None) -
         if b["mode"] == "subscription":
             out["warnings"].append("usage data missing or stale: token cap applies (check the status line)")
     return out
+
+
+def writer_cap(conn: sqlite3.Connection, cfg: dict[str, Any]) -> tuple[int, str]:
+    """(writers that may run at once, the setting that says so with its value). With worktrees, fewer start once 5-hour usage is high,
+    so that hitting the limit does not cut off several tasks at once (D-144)."""
+    lim = cfg["limits"]
+    cap = int(lim["max_parallel_writers"])
+    why = f"max_parallel_writers={cap}"
+    snap = latest_snapshot(conn) if cfg["worktree"]["enabled"] and cfg["budget"]["mode"] == "subscription" else None
+    age = db.age_s(snap["ts"]) if snap else None
+    if snap and age is not None and age <= cfg["budget"]["stale_after_s"]:
+        pct = snap["five_hour_pct"]
+        if pct is not None and pct >= cfg["budget"]["five_hour_warn"] and lim["writers_over_warn"] < cap:
+            cap = int(lim["writers_over_warn"])
+            why = f"writers_over_warn={cap}: 5-hour usage is {pct:.0f}%, at or above {cfg['budget']['five_hour_warn']}%"
+    return cap, why
 
 
 # ---------------------------------------------------------------- get_status

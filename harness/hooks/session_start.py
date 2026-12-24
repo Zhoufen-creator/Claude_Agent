@@ -12,8 +12,17 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from .. import registry, resume, status
+from .. import db, registry, resume, status, worktree
 from .record import record
+
+
+def _tidy(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any]) -> None:
+    """Keep the work of interrupted writers on their task branches and remove their worktrees (§5.2 step 5). A problem
+    here never costs the orchestrator its digest."""
+    try:
+        worktree.tidy(conn, root, cfg, cfg["worktree"]["tidy_timeout_s"])
+    except (worktree.GitError, OSError) as e:
+        db.add_alert(conn, "warn", "worktree_kept", f"old task worktrees were not removed: {e}")
 
 
 def handle(conn: sqlite3.Connection, cfg: dict[str, Any], payload: dict[str, Any], root: Path | None = None) -> str | None:
@@ -24,5 +33,7 @@ def handle(conn: sqlite3.Connection, cfg: dict[str, Any], payload: dict[str, Any
         return status.digest(conn, cfg)
     if resume.is_orchestrator_start(payload):
         moved = resume.reset_interrupted(conn)
+        if root is not None:
+            _tidy(conn, root, cfg)
         return resume.startup_text(conn, cfg, moved)
     return None

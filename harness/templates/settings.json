@@ -33,8 +33,12 @@
     "SessionStart": [
       {"matcher": "", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "session-start"], "timeout": 10}]}
     ],
+    "WorktreeCreate": [
+      {"hooks": [{"type": "command", "command": "harness", "args": ["hook", "worktree-create"], "timeout": 60}]}
+    ],
     "PreToolUse": [
       {"matcher": "Agent", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "guard-agent"], "timeout": 10, "onFailure": "block"}]},
+      {"matcher": "mcp__harness__get_task_context", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "bind-worktree"], "timeout": 660, "onFailure": "block"}]},
       {"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "trim-check"], "timeout": 10}]},
       {"matcher": "", "hooks": [{"type": "command", "command": "harness", "args": ["hook", "record"], "async": true}]}
     ],

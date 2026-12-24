@@ -1,6 +1,7 @@
 """Hook entrypoint: `harness hook <name>` reads the hook payload on stdin and writes the hook response.
 
-Enforcement hooks fail closed (guard-agent denies on any internal error); recording hooks fail open (NFR-4).
+Enforcement hooks fail closed (guard-agent and bind-worktree deny on any internal error); recording hooks fail open
+(NFR-4). worktree-create answers with its exit code: Claude Code starts no subagent when it is not 0.
 """
 
 from __future__ import annotations
@@ -10,7 +11,8 @@ import sys
 import traceback
 from typing import Any
 
-HOOKS = ("guard-agent", "trim-check", "record", "subagent-start", "subagent-stop", "session-start")
+HOOKS = ("guard-agent", "bind-worktree", "worktree-create", "trim-check", "record", "subagent-start", "subagent-stop",
+         "session-start")
 
 
 def _read_payload(stdin: Any) -> str:
@@ -75,6 +77,40 @@ def run(name: str, stdin: Any = None, stdout: Any = None) -> int:
                                          "Run `harness doctor` and tell the owner.")))
             traceback.print_exc(file=sys.stderr)
             return 0
+
+    if name == "bind-worktree":
+        try:
+            from ..worktree import bind
+
+            root, cfg, conn = _load(payload)
+            try:
+                problem = bind(conn, root, cfg, payload)
+            finally:
+                conn.close()
+        except Exception as e:  # fail closed: the worker would edit a folder that is not on its task's branch
+            traceback.print_exc(file=sys.stderr)
+            problem = f"harness bind-worktree error ({type(e).__name__}: {e})"
+        if problem:
+            stdout.write(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                "permissionDecisionReason": f"[harness] {problem}\nYou cannot fix this and must not work around it: change "
+                                            "nothing, and finish now with a report that says `## Result: blocked` and quotes "
+                                            "this reason under Open issues."}}))
+        return 0
+
+    if name == "worktree-create":
+        try:
+            from ..worktree import create
+
+            root, cfg, conn = _load(payload)
+            try:
+                stdout.write(f"{create(conn, root, cfg, payload)}\n")
+            finally:
+                conn.close()
+            return 0
+        except Exception as e:  # noqa: BLE001
+            sys.stderr.write(f"[harness] no worktree could be made: {e}\n")
+            return 1
 
     if name == "trim-check":
         try:  # fail open: an error leaves the command unchanged (D-129); no database needed
