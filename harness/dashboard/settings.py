@@ -175,7 +175,7 @@ def _no_writer(root: Path, cfg: dict[str, Any]) -> Iterator[Any]:
     conn = db.connect(root, cfg)
     try:
         with db.tx(conn):
-            busy = [r["task_id"] for r in status.running_runs(conn, cfg) if r["role"] == "work"]
+            busy = [r["task_id"] for r in status.writers(status.running_runs(conn, cfg))]
             if busy:
                 raise Refused(f"A subagent is working ({', '.join(busy)}). Its work would be marked failed if this file "
                               "changed now: save again when it has finished.", 409)

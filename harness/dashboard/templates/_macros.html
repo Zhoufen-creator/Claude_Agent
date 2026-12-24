@@ -1,6 +1,6 @@
 {% macro col_class(status) -%}
 {{ {'pending': 'waiting', 'ready': 'ready', 'routed': 'ready', 'running': 'progress', 'reviewing': 'progress',
-    'awaiting_decision': 'progress', 'checks_failed': 'attention', 'needs_refinement': 'attention', 'done': 'done',
+    'awaiting_decision': 'progress', 'checks_failed': 'attention', 'merge_failed': 'attention', 'needs_refinement': 'attention', 'done': 'done',
     'abandoned': 'abandoned'}.get(status, 'waiting') }}
 {%- endmacro %}
 

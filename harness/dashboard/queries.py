@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .. import checks, db, owner, status
+from .. import checks, db, landing, owner, status
 from .. import plan as planmod
 from ..config import TIERS
 
@@ -261,18 +261,19 @@ COLUMNS = (
     ("waiting", "Waiting", ("pending",), "on other tasks"),
     ("ready", "Ready", ("ready", "routed"), "can start now"),
     ("progress", "In progress", ("running", "reviewing", "awaiting_decision"), "being worked on or reviewed"),
-    ("attention", "Needs attention", ("checks_failed", "needs_refinement"), "failed checks or unclear card"),
+    ("attention", "Needs attention", ("checks_failed", "merge_failed", "needs_refinement"),
+     "failed checks, a failed merge or an unclear card"),
     ("done", "Done", ("done",), ""),
 )
 STATUS_LABEL = {
     "pending": "waiting", "ready": "ready", "routed": "model chosen", "running": "working", "reviewing": "in review",
     "awaiting_decision": "confirming", "checks_failed": "checks failed", "needs_refinement": "needs refinement",
-    "done": "done", "abandoned": "abandoned",
+    "merge_failed": "merge failed", "done": "done", "abandoned": "abandoned",
 }
 COLUMN_OF = {st: key for key, _, sts, _ in COLUMNS for st in sts}
 # what each agent does and what each orchestrator decision means, in the owner's words
 JOB = {"implementer": "Coding", "tester": "Testing", "reviewer": "Review", "review": "Review", "planner": "Planning",
-       "work": "Work"}
+       "work": "Work", "merge": "Merge fix"}
 DECISION = {"accept": "Task done", "retry": "Sent back for another try", "refine": "Sent back: the card needs more detail",
             "abandon": "Task dropped", "recheck": "Checks run again"}
 
@@ -295,7 +296,21 @@ def checks_of(conn: sqlite3.Connection, run: dict[str, Any] | None) -> dict[str,
             "fixing": not ck["passed"] and run["ended_at"] is None}
 
 
-def story(st: str, waiting_for: list[str], ck: dict[str, Any] | None, review: str | None) -> str:
+def merge_problem(conn: sqlite3.Connection, plan_id: str, task_id: str) -> str | None:
+    """Why the task could not be merged, in one sentence."""
+    try:
+        why = landing.problem(conn, plan_id, task_id)
+    except sqlite3.OperationalError:  # database from before schema 7
+        return None
+    if why is None:
+        return None
+    if why["reason"] == "conflict":
+        return "Changes the same lines as a task that finished before it: " + ", ".join(why.get("files") or [])
+    return "Breaks something together with the tasks finished before it: " + ", ".join(
+        CHECK_NAME.get(x["check"], x["check"]) for x in why.get("failed") or [])
+
+
+def story(st: str, waiting_for: list[str], ck: dict[str, Any] | None, review: str | None, merge: str | None = None) -> str:
     """One plain sentence on where a task stands (`st` is its effective status)."""
     failed = ck["failed"] if ck else []
     if st == "running" and ck and ck["fixing"]:
@@ -304,6 +319,8 @@ def story(st: str, waiting_for: list[str], ck: dict[str, Any] | None, review: st
         return "Waiting for: " + ", ".join(waiting_for) if waiting_for else "Waiting for other tasks"
     if st == "checks_failed":
         return "Checks failed: " + ", ".join(failed) if failed else "Checks failed"
+    if st == "merge_failed":
+        return merge or "Could not be merged"
     if st == "done":
         return "Finished, review passed" if review == "pass" else "Finished"
     return {"ready": "Can start any time", "routed": "Model chosen, about to start", "running": "Being worked on now",
@@ -346,7 +363,7 @@ def board(conn: sqlite3.Connection, cfg: dict[str, Any]) -> dict[str, Any]:
         for t in rows:
             card = json.loads(t["card_json"])
             d = status.last_decision(conn, pid, t["task_id"])
-            run = status.last_run(conn, pid, t["task_id"], "work", t["attempt"])
+            run = status.last_writer_run(conn, pid, t["task_id"], t["attempt"])
             st = t["effective_status"]
             cards.append({
                 "id": t["task_id"], "title": t["title"], "agent": t["agent"], "status": st,
@@ -399,7 +416,7 @@ def task_page(conn: sqlite3.Connection, cfg: dict[str, Any], task_id: str, root:
     def slot(n: int | None) -> dict[str, Any]:
         n = n or 1
         return attempts.setdefault(n, {"n": n, "route": None, "work": None, "review": None, "decision": None,
-                                        "report": None})
+                                        "report": None, "merges": []})
 
     for x in d["decisions"]:
         if x["role"] == "work":
@@ -408,7 +425,10 @@ def task_page(conn: sqlite3.Connection, cfg: dict[str, Any], task_id: str, root:
         a = slot(r["attempt"])
         r["duration_s"] = _duration(r["started_at"], r["ended_at"])
         r["tokens"] = sum((r[k] or 0) for k in ("input_tokens", "output_tokens", "cache_write_tokens"))
-        a["work" if r["role"] == "work" else "review"] = r
+        if r["role"] == "merge":
+            a["merges"].append(r)
+        else:
+            a["work" if r["role"] == "work" else "review"] = r
     for x in d["orch"]:
         slot(x["attempt"])["decision"] = x
     for n, a in attempts.items():
@@ -427,7 +447,8 @@ def task_page(conn: sqlite3.Connection, cfg: dict[str, Any], task_id: str, root:
     by_id = {x["task_id"]: x for x in status.tasks(conn, t["plan_id"])}
     ck = checks_of(conn, (attempts.get(t["attempt"]) or {}).get("work"))
     rv = status.review_verdict(conn, t["plan_id"], task_id, t["attempt"])
-    said = story(t["effective_status"], waiting_for(d["card"], by_id), ck, rv["verdict"] if rv else None)
+    said = story(t["effective_status"], waiting_for(d["card"], by_id), ck, rv["verdict"] if rv else None,
+                 merge_problem(conn, t["plan_id"], task_id))
     return {**d, "story": said, "titles": {i: x["title"] for i, x in by_id.items()},
             "status_label": STATUS_LABEL.get(t["effective_status"], t["effective_status"]),
             "attempts": sorted(attempts.values(), key=lambda a: -a["n"]), "criteria": criteria,
@@ -478,12 +499,13 @@ def timeline(conn: sqlite3.Connection, cfg: dict[str, Any]) -> list[dict[str, An
             items.append(_event(x["ts"], "warn", "Task card is unclear, needs more detail", None, x["plan_id"],
                                 x["task_id"], "problem"))
             continue
-        who = "Review" if x["role"] == "review" else "Work"
+        who = JOB.get(x["role"], "Work")
         items.append(_event(x["ts"], "route", f"{who} assigned to {x['final_model']} · {x['final_effort']} effort", None,
                             x["plan_id"], x["task_id"]))
     for r in db.rows(conn, "SELECT plan_id, task_id, role, attempt, agent_type, model, started_at, ended_at, outcome"
                            " FROM runs ORDER BY id DESC LIMIT ?", (lim,)):
-        name = JOB.get(r["agent_type"] or r["role"], r["agent_type"] or r["role"])
+        job = "merge" if r["role"] == "merge" else r["agent_type"] or r["role"]
+        name = JOB.get(job, job)
         again = f" (attempt {r['attempt']})" if (r["attempt"] or 1) > 1 else ""
         if r["started_at"]:
             items.append(_event(r["started_at"], "start", f"{name} started{again}", None, r["plan_id"], r["task_id"]))
@@ -526,7 +548,7 @@ def nav_badges(conn: sqlite3.Connection) -> dict[str, Any]:
     proposed = 0
     proposal = None
     if pid:
-        attention = sum(1 for t in status.tasks(conn, pid) if t["effective_status"] in ("checks_failed", "needs_refinement"))
+        attention = sum(1 for t in status.tasks(conn, pid) if COLUMN_OF.get(t["effective_status"]) == "attention")
         rev = planmod.latest_revision(conn, pid)
         proposed = 1 if rev is not None and rev["status"] == planmod.PROPOSED else 0
         proposal = f"{pid}:{rev['revision']}" if proposed and rev is not None else None

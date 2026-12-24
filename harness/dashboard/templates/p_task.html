@@ -41,6 +41,10 @@
         <li><span class="when">{{ a.review.started_at | when }}</span>Reviewed by {{ a.review.model }}:
           {% if v %}<strong class="{{ 'ok' if v[0].passed else 'bad' }}">{{ '✓ pass' if v[0].passed else '✗ fail' }}</strong>{% if v[0].details.notes %} <span class="small muted">{{ v[0].details.notes }}</span>{% endif %}{% else %}<span class="muted">in progress</span>{% endif %}</li>
         {% endif %}
+        {% for m in a.merges %}
+        <li><span class="when">{{ m.started_at | when }}</span>Merge fix by {{ m.model }}: {% if not m.ended_at %}<span class="muted">in progress</span>{% elif m.outcome == 'checks_passed' %}<strong class="ok">✓ checks passed</strong>{% elif m.outcome == 'checks_failed' %}<strong class="bad">✗ checks failed</strong>{% else %}<span class="muted">{{ (m.outcome or '') | replace('_', ' ') }}</span>{% endif %}
+          {% for e in m.checks or [] %}{% if not e.passed and e.details.output %}<pre>{{ e.details.output }}</pre>{% endif %}{% endfor %}</li>
+        {% endfor %}
         {% if a.decision %}<li><span class="when">{{ a.decision.ts | when }}</span>Orchestrator: <strong>{{ a.decision.action }}</strong> — {{ a.decision.reason }}</li>{% endif %}
       </ul>
       {% if a.report %}<div class="panel" style="margin-top:8px"><div class="small muted">Worker's report</div><div class="report">{{ a.report | report }}</div></div>{% endif %}

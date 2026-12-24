@@ -25,7 +25,7 @@ TITLES = {key: title for key, title, _, _ in COLUMNS}
 # (from column, to column) -> statuses (effective) the move applies to
 ALLOWED: dict[tuple[str, str], tuple[str, ...]] = {
     ("progress", "ready"): ("running", "reviewing", "awaiting_decision"),
-    ("attention", "ready"): ("checks_failed",),
+    ("attention", "ready"): ("checks_failed", "merge_failed"),
 }
 
 
@@ -83,6 +83,7 @@ def _move(conn: Any, task_id: str, to: str) -> tuple[bool, str]:
                 (resume.INTERRUPTED, now, pid, task_id, *resume.OPEN_RUN)).rowcount
         # `ready` is derived from the dependencies, so the task is stored as `pending`, like a retry
         conn.execute("UPDATE tasks SET status='pending', updated_at=? WHERE plan_id=? AND task_id=?", (now, pid, task_id))
+        conn.execute("UPDATE task_branches SET merge_fixes=0 WHERE plan_id=? AND task_id=?", (pid, task_id))
         what = f"Owner moved {task_id} from {TITLES[src]} to {TITLES[to]} on the dashboard board"
         if closed:
             what += f"; {closed} open run(s) closed as interrupted"
