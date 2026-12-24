@@ -149,9 +149,10 @@ def _unstarted(conn: sqlite3.Connection) -> tuple[list[dict[str, Any]], list[dic
 
 def _turn_ended(conn: sqlite3.Connection, run: dict[str, Any]) -> bool:
     """The orchestrator's turn that made the Agent call has ended (Stop): every tool call of it is resolved, so
-    a subagent that has not started by now never will."""
+    a subagent that has not started by now never will. `>=`: timestamps have milliseconds, so a turn that ends at
+    once carries the run's own timestamp (D-142); the Stop of the turn before is always older than that."""
     return db.one(conn, "SELECT 1 AS x FROM events WHERE hook_event='Stop' AND agent_id IS NULL AND session_id=?"
-                        " AND ts > ? LIMIT 1", (run["session_id"], run["started_at"])) is not None
+                        " AND ts >= ? LIMIT 1", (run["session_id"], run["started_at"])) is not None
 
 
 def release_unstarted(conn: sqlite3.Connection, task_id: str | None = None, role: str | None = None) -> list[dict[str, Any]]:

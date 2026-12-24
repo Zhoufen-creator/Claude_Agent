@@ -130,6 +130,15 @@ def test_two_dispatches_one_start_releases_only_the_one_named(project: Path, cfg
     assert task_status(conn, "T-001") == "running"
 
 
+def test_a_turn_ending_in_the_same_millisecond_releases_the_dispatch(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
+    pid = submit_and_approve(conn, project, cfg, make_plan(card("T-001")))
+    at = "2026-12-20T10:00:00.000+00:00"
+    with db.tx(conn):
+        _open_run(conn, pid, "T-001", "toolu_1", at)
+        conn.execute("INSERT INTO events(ts, session_id, hook_event) VALUES (?, ?, 'Stop')", (at, SESSION))
+    assert resume.release_unstarted(conn) == [{"task_id": "T-001", "role": "work", "status": "routed"}]
+
+
 def test_launched_dispatch_counts_as_started(project: Path, cfg, conn) -> None:  # type: ignore[no-untyped-def]
     pid = submit_and_approve(conn, project, cfg, make_plan(card("T-001")))
     with db.tx(conn):
