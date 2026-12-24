@@ -1,0 +1,35 @@
+{# The stage under the top bar (Bloom look): crystals and the left figure, ripples and the right figure, and between them
+   the flower of the plan, one petal per task. theme.js fills in the words, the petals and the mood picture. #}
+{% from "_mascots.html" import shard, ripple %}
+{% macro crystal(x, y, w, h, turn) -%}
+<g transform="translate({{ x }} {{ y }}) rotate({{ turn }})"><g>
+  <path d="M0 {{ -h }}L{{ w }} {{ -h * 0.74 }}V0L0 {{ w * 0.5 }}Z" fill="url(#cr-dark)"/><path d="M0 {{ -h }}L{{ -w }} {{ -h * 0.68 }}V0L0 {{ w * 0.5 }}Z" fill="url(#cr-light)"/>
+  <path d="M0 {{ -h }}L{{ w }} {{ -h * 0.74 }}V0L0 {{ w * 0.5 }}L{{ -w }} 0V{{ -h * 0.68 }}ZM0 {{ -h }}V{{ w * 0.5 }}" fill="none" stroke="#ffe3f1" stroke-opacity=".5"/>
+</g></g>
+{%- endmacro %}
+{% macro figure(side, art) -%}
+{% if art %}<div class="fig {{ side }}"><img src="{{ art.url }}" alt="{{ art.name }}" draggable="false"></div>
+<div class="plaque {{ side }}"><b>{{ art.name }}</b>{% if art.title %}<span>{{ art.title }}</span>{% endif %}</div>{% endif %}
+{%- endmacro %}
+{% set own = stickers() %}{% set moods = st.moods or ({"hello": own[0].urls[0]} if own else {}) %}
+<section class="stage bloom-only" id="stage" data-moods='{{ moods | tojson }}' data-src="{{ base }}/p/scene">
+  <div class="crystals" aria-hidden="true"><svg viewBox="0 0 560 300" preserveAspectRatio="xMinYMax slice">
+    <defs><linearGradient id="cr-light" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc4e0" stop-opacity=".85"/><stop offset="1" stop-color="#ff6fb0" stop-opacity=".12"/></linearGradient>
+      <linearGradient id="cr-dark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e05cc0" stop-opacity=".8"/><stop offset="1" stop-color="#7a3fd0" stop-opacity=".1"/></linearGradient></defs>
+    {{ crystal(52, 330, 26, 250, -14) }}{{ crystal(112, 330, 18, 170, 4) }}{{ crystal(10, 330, 20, 150, -26) }}
+    {{ crystal(330, 340, 15, 150, 12) }}{{ crystal(372, 340, 20, 128, 24) }}{{ crystal(404, 345, 11, 82, 38) }}{{ crystal(168, 340, 12, 104, 10) }}
+  </svg></div>
+  <div class="ripples" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  {{ figure("left", st.left) }}{{ figure("right", st.right) }}
+  <div class="st-mid">
+    <div class="flower"><svg id="flower" viewBox="-100 -100 200 200" role="img" aria-label="Plan progress"></svg>
+      <span class="face" id="face">{% if moods %}<img alt="">{% else %}{{ shard() }}{% endif %}</span></div>
+    <div class="st-text" lang="vi" aria-live="polite"><span class="hello" id="st-hello">Chào bạn ♪</span><a class="line" id="st-line"></a><span class="sub" id="st-sub"></span><q class="quip" id="st-quip"></q></div>
+  </div>
+  <div class="charms">
+    {% macro charm(name, urls) %}<button type="button" class="charm" data-sticker='{{ urls | tojson }}' title="{{ name }}"><span class="chain" aria-hidden="true"></span><span class="plate">{{ caller() }}</span></button>{% endmacro %}
+    {% for g in own %}{% call charm(g.name, g.urls) %}<img src="{{ g.urls[0] }}" alt="{{ g.name }}">{% endcall %}{% endfor %}
+    {% if own | length < 1 %}{% call charm("Shard", []) %}{{ shard() }}{% endcall %}{% endif %}
+    {% if own | length < 2 %}{% call charm("Ripple", []) %}{{ ripple() }}{% endcall %}{% endif %}
+  </div>
+</section>

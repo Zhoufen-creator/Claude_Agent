@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -226,8 +227,35 @@ INIT_FILES = {
 }
 
 
-def init_project(target: Path) -> list[str]:
-    """Install templates; never overwrite: an existing different file gets `<name>.harness-suggested` beside it."""
+def _force_write(p: Path, dest: str, text: str, old: str) -> list[str]:
+    """Overwrite with the template, saving the old file as `<name>.bak`; harness.toml keeps its own values."""
+    msgs = []
+    if dest == config.CONFIG_NAME:
+        from . import toml_sync
+
+        try:
+            text, kept, dropped, moved = toml_sync.rebase(old, text)
+        except (ValueError, KeyError, TypeError, tomllib.TOMLDecodeError) as e:
+            msgs.append(f"could not carry over harness.toml values ({e}); set them again from {dest}.bak")
+            kept, dropped, moved = [], [], []
+        if kept:
+            msgs.append(f"  kept project values: {', '.join(kept)}")
+        if moved:
+            new = tomllib.loads(text)
+            msgs.append("  old defaults replaced by the new ones: " + ", ".join(
+                f"{n} = {new[n.rpartition('.')[0]][n.rpartition('.')[2]]}" for n in moved))
+        if dropped:
+            msgs.append(f"  dropped keys the template no longer has: {', '.join(dropped)}")
+        if text == old:
+            return [f"unchanged {dest}"]
+    p.with_name(p.name + ".bak").write_text(old, encoding="utf-8")
+    p.write_text(text, encoding="utf-8")
+    return [f"updated {dest} (old copy in {dest}.bak)", *msgs]
+
+
+def init_project(target: Path, force: bool = False) -> list[str]:
+    """Install templates. Without force an existing different file is kept and the template goes to
+    `<name>.harness-suggested`; with force it is overwritten (old copy in `<name>.bak`)."""
     from . import db
 
     msgs = []
@@ -238,8 +266,13 @@ def init_project(target: Path) -> list[str]:
         if not p.exists():
             p.write_text(text, encoding="utf-8")
             msgs.append(f"created {dest}")
-        elif p.read_text(encoding="utf-8") == text:
+        elif (old := p.read_text(encoding="utf-8")) == text:
             msgs.append(f"unchanged {dest}")
+        elif force:
+            msgs.extend(_force_write(p, dest, text, old))
+            stale = p.with_name(p.name + ".harness-suggested")
+            if stale.exists():
+                stale.unlink()
         else:
             s = p.with_name(p.name + ".harness-suggested")
             s.write_text(text, encoding="utf-8")
@@ -268,7 +301,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     if not target.is_dir():
         print(f"not a directory: {target}", file=sys.stderr)
         return 1
-    for m in init_project(target):
+    for m in init_project(target, force=args.force):
         print(m)
     print("\nNext: harness doctor   (then start the orchestrator with: claude --agent orchestrator)")
     return 0
@@ -319,6 +352,36 @@ def cmd_trim(args: argparse.Namespace) -> int:
     return proc.returncode
 
 
+def cmd_check(args: argparse.Namespace) -> int:
+    """Run a task card's checks as the subagent-stop hook will. A pass is kept, so the hook (and a reviewer) does not
+    run the check again while no file changes."""
+    from . import checks, db, status
+    from . import plan as planmod
+
+    root = _root(args)
+    cfg = config.load(root)
+    conn = db.connect(root, cfg)
+    try:
+        pid = planmod.current_plan_id(conn)
+        t = status.task(conn, pid, args.task_id) if pid else None
+        if t is None:
+            print(f"{args.task_id} is not a task of the current plan", file=sys.stderr)
+            return 2
+        cmds = list(json.loads(t["card_json"]).get("checks") or [])
+        if not cmds:
+            print(f"{args.task_id} has no checks on its card")
+            return 0
+        results = checks.run_task_checks(root, cfg, cmds, conn, fresh=args.fresh)
+    finally:
+        conn.close()
+    for r in results:
+        how = "no file changed since it passed" if r.details.get("reused") else f"{r.duration_s:.0f} s"
+        print(f"{'PASS' if r.passed else 'FAIL'} {r.name} ({how})")
+        if not r.passed:
+            print(checks.tail(r.output, cfg["checks"]["worker_output_lines"]))
+    return 0 if all(r.passed for r in results) else 1
+
+
 def cmd_statusline(args: argparse.Namespace) -> int:
     from .statusline import main
 
@@ -346,7 +409,7 @@ def cmd_dashboard(args: argparse.Namespace) -> int:
     if args.down:
         from .launcher import stop_dashboard
 
-        return stop_dashboard(cfg)
+        return stop_dashboard(cfg, force=args.force)
     if args.set_pin:
         return set_pin(cfg)
     if args.port:
@@ -446,6 +509,11 @@ def build_parser() -> argparse.ArgumentParser:
     tr.add_argument("command", nargs=argparse.REMAINDER, help="-- <command> [args...]")
     tr.set_defaults(fn=cmd_trim)
 
+    ck = sub.add_parser("check", help="run a task card's checks; a pass counts for the harness until a file changes")
+    ck.add_argument("task_id")
+    ck.add_argument("--fresh", action="store_true", help="run them even if they passed on the same files")
+    ck.set_defaults(fn=cmd_check)
+
     sub.add_parser("statusline", help="status line command").set_defaults(fn=cmd_statusline)
     sub.add_parser("mcp", help="run the MCP server on stdio").set_defaults(fn=cmd_mcp)
 
@@ -464,6 +532,7 @@ def build_parser() -> argparse.ArgumentParser:
     db_.add_argument("--no-browser", action="store_true", help="start it but do not open a browser")
     db_.add_argument("--foreground", action="store_true", help="serve in this terminal instead (Ctrl+C stops)")
     db_.add_argument("--down", action="store_true", help="stop the background dashboard")
+    db_.add_argument("--force", action="store_true", help="with --down: stop it even while its terminals are open")
     db_.add_argument("--set-pin", action="store_true", help="set or change the owner PIN for dashboard approval")
     db_.set_defaults(fn=cmd_dashboard)
 
@@ -499,6 +568,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     i = sub.add_parser("init", help="install harness files into a repo")
     i.add_argument("path", nargs="?", default=".")
+    i.add_argument("--force", action="store_true",
+                   help="overwrite harness files with the current templates (old copies in *.bak); "
+                        "harness.toml keeps the project's own values")
     i.set_defaults(fn=cmd_init)
     return p
 

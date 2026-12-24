@@ -1,23 +1,23 @@
 {% from "_macros.html" import col_class %}
 {% if d is none or d.plan is none %}
-<p class="muted">No plan yet.</p>
+<div class="panel nothing"><p class="muted">No plan yet.</p></div>
 {% else %}
-{% if not d.tasks %}<p class="muted">Tasks appear after you approve the plan.</p>{% else %}
-<table>
-<tr><th>Task</th><th>Title</th><th>Status</th><th>Done by</th><th>Model</th><th class="num">Attempt</th><th>Checks</th><th>Review</th></tr>
-{% for t in d.tasks %}
-<tr>
-  <td><a href="{{ base }}/tasks/{{ t.id }}"><code>{{ t.id }}</code></a></td>
-  <td>{{ t.title }}</td>
-  <td><span class="chip c-{{ col_class(t.status) }}">{{ t.status | replace('_', ' ') }}</span></td>
-  <td>{{ t.agent }}</td>
-  <td>{% if t.decision %}{{ t.decision.final_model }} · {{ t.decision.final_effort }}{% if t.decision.source == 'fallback' %} <span class="small muted">(default rule)</span>{% endif %}{% else %}<span class="muted">-</span>{% endif %}</td>
-  <td class="num">{{ t.attempt }}</td>
-  <td>{% if t.checks %}{% if t.checks.passed %}<span class="ok">✓ passed</span>{% else %}<span class="bad">✗ {{ t.checks.failed | join(', ') }}</span>{% endif %}{% else %}<span class="muted">-</span>{% endif %}</td>
-  <td>{% if t.review %}<span class="{{ 'ok' if t.review.verdict == 'pass' else 'bad' }}">{{ '✓' if t.review.verdict == 'pass' else '✗' }} {{ t.review.verdict }}</span>{% else %}<span class="muted">-</span>{% endif %}</td>
-</tr>
+{% if not d.tasks %}<p class="muted">Tasks appear after you approve the plan.</p>{% endif %}
+{% for g in d.groups or [] %}
+<h2 class="group g-{{ g.key }}">{{ g.title }} <span class="n">{{ g.tasks | length }}</span></h2>
+<div class="tlist">
+{% for t in g.tasks %}
+<a class="trow" href="{{ base }}/tasks/{{ t.id }}" data-peek="{{ t.id }}">
+  <span class="tmain"><span class="ttitle">{{ t.title }}</span><span class="tstory{{ ' bad' if g.key == 'attention' }}">{{ t.story }}</span></span>
+  <span class="tside">
+    <span>{{ jobs.get(t.agent, t.agent) }}{% if t.decision %} · {{ t.decision.final_model }}, {{ t.decision.final_effort }}{% if t.decision.source == 'fallback' %} (default rule){% endif %}{% endif %}{% if t.attempt > 1 %} · attempt {{ t.attempt }}{% endif %}</span>
+    <span>{% if t.checks %}<span class="{{ 'ok' if t.checks.passed else ('warn' if t.checks.fixing else 'bad') }}">{{ '✓ checks' if t.checks.passed else ('↻ fixing' if t.checks.fixing else '✗ checks') }}</span>{% endif %}
+      {% if t.review %}<span class="{{ 'ok' if t.review.verdict == 'pass' else 'bad' }}">{{ '✓ review' if t.review.verdict == 'pass' else '✗ review' }}</span>{% endif %}
+      <span class="tid">{{ t.id }}</span></span>
+  </span>
+</a>
 {% endfor %}
-</table>
-{% endif %}
+</div>
+{% endfor %}
 <div class="updated">Updated {{ now }}</div>
 {% endif %}

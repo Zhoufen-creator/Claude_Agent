@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections import Counter
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
@@ -165,6 +166,46 @@ def find_cycle(graph: dict[Any, list[Any]]) -> list[Any] | None:
     return None
 
 
+def _longest_chain(deps: dict[str, list[str]]) -> list[str]:
+    """The longest `depends_on` chain, first task first. `deps` has no cycle (validated before)."""
+    best: dict[str, list[str]] = {}
+
+    def chain(tid: str) -> list[str]:
+        if tid not in best:
+            best[tid] = max((chain(d) for d in deps[tid] if d in deps), key=len, default=[]) + [tid]
+        return best[tid]
+
+    return max((chain(t) for t in deps), key=len, default=[])
+
+
+def advice(plan: dict[str, Any], cfg: dict[str, Any], done: set[str]) -> list[str]:
+    """What keeps the open tasks of a valid plan from running side by side, or makes each one slow. Never an error:
+    sometimes the docs need it that way."""
+    p = cfg["plan"]
+    limit, top = p["shared_warn_tasks"], p["advice_max_items"]
+    todo = [t for t in plan["tasks"] if t["id"] not in done]
+
+    def shared(key: str) -> str:
+        n = Counter(x for t in todo for x in set(t.get(key) or []))
+        hot = [(x, c) for x, c in sorted(n.items(), key=lambda kv: (-kv[1], kv[0])) if c > limit]
+        return ", ".join(f"{x} ({c} tasks)" for x, c in hot[:top]) + (f" and {len(hot) - top} more" if len(hot) > top else "")
+
+    out = []
+    files = shared("files")
+    if files:
+        out.append(f"files written by many tasks: {files}. Tasks that share a file never run at the same time: give each "
+                   "task a file of its own, or let one later task write the shared file")
+    chain = _longest_chain({t["id"]: list(t.get("depends_on") or []) for t in todo})
+    if len(chain) > limit and len(chain) > p["chain_warn_share"] * len(todo):
+        out.append(f"{len(chain)} of {len(todo)} open tasks form one dependency chain ({chain[0]} ... {chain[-1]}), so they "
+                   "run one after another: keep only the depends_on a task cannot start without")
+    cmds = shared("checks")
+    if cmds:
+        out.append(f"the same check on many tasks: {cmds}. Give each task checks for its own files and run the full "
+                   "command once, in a last task that depends on the others")
+    return out
+
+
 # ---------------------------------------------------------------- revisions
 
 
@@ -206,6 +247,124 @@ def new_plan_id(conn: sqlite3.Connection) -> str:
     return f"P-{day}-{(n['n'] if n else 0) + 1:02d}"
 
 
+CHANGE_KEYS = ("goal", "source_docs", "milestone", "owner_notes", "upsert", "remove")
+
+
+def apply_changes(base: dict[str, Any], changes: Any) -> tuple[dict[str, Any] | None, list[dict[str, str]]]:
+    """The plan that results from applying a delta to `base` (the latest revision), or the problems found.
+
+    `changes`: `upsert` (full task cards: an existing id is replaced in place, a new id is appended), `remove`
+    (task ids), and optionally `goal`, `source_docs`, `milestone`, `owner_notes`. `owner_notes` belong to one
+    revision, so they are not carried over from the base. The result is then validated like a full plan."""
+    if not isinstance(changes, dict):
+        return None, [_problem("changes", "changes must be an object", "send {upsert: [cards], remove: [ids]}")]
+    problems = [_problem(f"changes.{k}", f"unknown key {k!r}", "use only: " + ", ".join(CHANGE_KEYS))
+                for k in changes if k not in CHANGE_KEYS]
+    upsert, remove = changes.get("upsert") or [], changes.get("remove") or []
+    if not isinstance(upsert, list) or not all(isinstance(t, dict) and isinstance(t.get("id"), str) for t in upsert):
+        problems.append(_problem("changes.upsert", "upsert must be a list of full task cards with an id",
+                                 "send each new or changed task as its whole card"))
+        upsert = []
+    if not isinstance(remove, list) or not all(isinstance(x, str) for x in remove):
+        problems.append(_problem("changes.remove", "remove must be a list of task ids", "send ids such as T-004"))
+        remove = []
+    if not upsert and not remove and not any(k in changes for k in ("goal", "source_docs", "milestone")):
+        problems.append(_problem("changes", "no change given", "add upsert, remove or a top-level field"))
+    tasks = [dict(t) for t in base.get("tasks", [])]
+    ids = [t.get("id") for t in tasks]
+    up_ids = [t["id"] for t in upsert]
+    for tid in sorted({x for x in up_ids if up_ids.count(x) > 1}):
+        problems.append(_problem("changes.upsert", f"{tid} appears more than once", f"send {tid} once"))
+    for tid in remove:
+        if tid not in ids:
+            problems.append(_problem("changes.remove", f"{tid} is not in the current revision", f"drop {tid} from remove"))
+        if tid in up_ids:
+            problems.append(_problem("changes.remove", f"{tid} is both removed and upserted", f"keep {tid} in one list"))
+    if problems:
+        return None, problems
+    by_id = {t["id"]: t for t in upsert}
+    out = [by_id.pop(t["id"], t) for t in tasks if t.get("id") not in remove]
+    out += [t for t in upsert if t["id"] in by_id]  # new ids, in the order sent
+    plan = {k: v for k, v in base.items() if k not in ("tasks", "owner_notes")}
+    for k in ("goal", "source_docs", "milestone", "owner_notes"):
+        if k in changes:
+            plan[k] = changes[k]
+    plan["tasks"] = out
+    return plan, []
+
+
+def task_changes(old: dict[str, Any] | None, new: dict[str, Any]) -> dict[str, list[str]]:
+    """Task ids of `new` grouped against `old`: added, changed, unchanged, and removed (ids only in `old`).
+    With no `old` (nothing approved yet) every task is added."""
+    o = {t["id"]: t for t in (old or {}).get("tasks", [])}
+    out: dict[str, list[str]] = {"added": [], "changed": [], "unchanged": [], "removed": []}
+    for t in new.get("tasks", []):
+        if t["id"] not in o:
+            out["added"].append(t["id"])
+        elif _card_key(o[t["id"]]) != _card_key(t):
+            out["changed"].append(t["id"])
+        else:
+            out["unchanged"].append(t["id"])
+    new_ids = {t["id"] for t in new.get("tasks", [])}
+    out["removed"] = [tid for tid in o if tid not in new_ids]
+    return out
+
+
+def submit_changes(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], changes: Any) -> dict[str, Any]:
+    """A new revision made of only what changes against the latest revision of the open plan."""
+    current = current_plan_id(conn)
+    base = latest_revision(conn, current) if current and plan_open(conn, current) else None
+    if base is None:
+        return {"error": {"code": "no_open_plan", "message": "there is no open plan to change",
+                          "details": [_problem("changes", "no open plan", "submit a full plan instead")]}}
+    plan_obj, problems = apply_changes(json.loads(base["plan_json"]), changes)
+    if problems or plan_obj is None:
+        return {"error": {"code": "invalid_changes", "message": f"{len(problems)} problem(s); fix each and resubmit",
+                          "details": problems}}
+    out = submit(conn, root, cfg, plan_obj)
+    if "error" not in out:
+        out["based_on_revision"] = base["revision"]
+    return out
+
+
+def _base_of(conn: sqlite3.Connection) -> str:
+    """The latest revision of the current plan, as text: a draft counts only while this stays the same."""
+    current = current_plan_id(conn)
+    rev = latest_revision(conn, current) if current else None
+    return f"{current} r{rev['revision']}" if rev else ""
+
+
+def _keep_draft(conn: sqlite3.Connection, plan_obj: Any, new_plan: bool) -> int | None:
+    """Store a refused plan; None when its tasks are too malformed to be changed one by one."""
+    tasks = plan_obj.get("tasks") if isinstance(plan_obj, dict) else None
+    if not isinstance(tasks, list) or not all(isinstance(t, dict) and isinstance(t.get("id"), str) for t in tasks):
+        return None
+    if len({t["id"] for t in tasks}) != len(tasks):
+        return None
+    with db.tx(conn):
+        conn.execute("DELETE FROM plan_drafts")  # one planner works at a time: only the latest counts
+        cur = conn.execute("INSERT INTO plan_drafts(base, new_plan, plan_json, ts) VALUES (?,?,?,?)",
+                           (_base_of(conn), int(new_plan), json.dumps(plan_obj), db.now()))
+    return cur.lastrowid
+
+
+def submit_draft(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], draft: Any, changes: Any) -> dict[str, Any]:
+    """A refused submission again, with only the fixes sent."""
+    row = db.one(conn, "SELECT * FROM plan_drafts WHERE id = ?", (draft,)) if isinstance(draft, int) else None
+    if row is None or row["base"] != _base_of(conn):
+        return {"error": {"code": "unknown_draft", "message": f"draft {draft!r} is not the latest refused submission",
+                          "details": [_problem("draft", "replaced, already accepted, or the plan changed since",
+                                               "use the draft id of the last error, or send the plan or changes again")]}}
+    base = json.loads(row["plan_json"])
+    plan_obj, problems = apply_changes(base, changes)
+    if problems or plan_obj is None:
+        return {"error": {"code": "invalid_changes", "message": f"{len(problems)} problem(s); fix each and resubmit",
+                          "details": problems, "draft": draft}}
+    if "owner_notes" in base:
+        plan_obj.setdefault("owner_notes", base["owner_notes"])
+    return submit(conn, root, cfg, plan_obj, new_plan=bool(row["new_plan"]))
+
+
 def submit(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_obj: Any, new_plan: bool = False) -> dict[str, Any]:
     current = current_plan_id(conn)
     if new_plan and current and plan_open(conn, current):
@@ -233,9 +392,13 @@ def submit(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_obj: 
             elif _card_key(new_cards[tid]) != _card_key(card):
                 problems.append(_problem("plan.tasks", f"{tid} is done and its card cannot change", f"restore {tid}'s card"))
     if problems:
-        return {"error": {"code": "invalid_plan", "message": f"{len(problems)} problem(s); fix each and resubmit",
-                          "details": problems}}
+        draft = _keep_draft(conn, plan_obj, new_plan)
+        how = (f"; the rest is kept: send only the fixes with submit_plan(changes={{...}}, draft={draft})" if draft
+               else " and resubmit")
+        return {"error": {"code": "invalid_plan", "message": f"{len(problems)} problem(s); fix each{how}",
+                          "details": problems, **({"draft": draft} if draft else {})}}
     with db.tx(conn):
+        conn.execute("DELETE FROM plan_drafts")
         if plan_id is None:
             plan_id = new_plan_id(conn)
             revision = 1
@@ -250,11 +413,15 @@ def submit(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_obj: 
             (plan_id, revision, db.now(), plan_obj["goal"], json.dumps(plan_obj), PROPOSED),
         )
     export(conn, root)
+    closed = {r["task_id"] for r in db.rows(conn, "SELECT task_id FROM tasks WHERE plan_id = ? AND status IN ('done',"
+                                                  "'abandoned')", (plan_id,))}
+    tips = advice(plan_obj, cfg, closed)
     return {
         "plan_id": plan_id,
         "revision": revision,
         "status": PROPOSED,
         "task_count": len(plan_obj["tasks"]),
+        **({"advice": tips} if tips else {}),
         "next": f"tell the owner the plan is ready for review on the dashboard (or harness plan approve {plan_id}), "
                 "then end your turn",
     }

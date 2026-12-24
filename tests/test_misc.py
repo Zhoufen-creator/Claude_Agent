@@ -17,8 +17,8 @@ from harness.router.jev_client import JevClient, JevError, build_state, parse_an
 from tests.conftest import card, make_plan, submit_and_approve, write_transcript
 
 SL = {"session_id": "s1", "model": {"display_name": "Opus"}, "context_window": {"used_percentage": 34},
-      "rate_limits": {"five_hour": {"used_percentage": 42, "resets_at": 1764780000},
-                      "seven_day": {"used_percentage": 18, "resets_at": 1765000000}},
+      "rate_limits": {"five_hour": {"used_percentage": 42, "resets_at": 2000000000},
+                      "seven_day": {"used_percentage": 18, "resets_at": 2000400000}},
       "cost": {"total_cost_usd": 1.25}}
 
 
@@ -230,6 +230,35 @@ def test_init_never_overwrites(tmp_path: Path) -> None:
     assert all("created" not in m for m in msgs2)
 
 
+def test_init_force_overwrites_and_keeps_toml_values(tmp_path: Path) -> None:
+    tpl = config.template_text("harness.toml")
+    old = (tpl.replace("max_parallel_writers = 3", "max_parallel_writers = 1")
+           .replace('implementer = { model = "sonnet", effort = "medium" }',
+                    'implementer = { model = "opus", effort = "medium" }')
+           .replace("[budget]", "[budget]\nplan_weekly_share = 50")
+           .replace('paths = ["README.md", "docs/"]', 'paths = ["README.md", "docs/", "spec/"]'))
+    (tmp_path / "harness.toml").write_text(old, encoding="utf-8")
+    reviewer = tmp_path / ".claude" / "agents" / "reviewer.md"
+    reviewer.parent.mkdir(parents=True)
+    reviewer.write_text("# old\n", encoding="utf-8")
+    cli.init_project(tmp_path)
+    assert (tmp_path / "harness.toml.harness-suggested").exists()
+
+    msgs = cli.init_project(tmp_path, force=True)
+    assert reviewer.read_text(encoding="utf-8") == config.template_text("agents/reviewer.md")
+    assert (reviewer.parent / "reviewer.md.bak").read_text(encoding="utf-8") == "# old\n"
+    assert not (tmp_path / "harness.toml.harness-suggested").exists()
+    cfg = config.load(tmp_path)
+    assert cfg["limits"]["max_parallel_writers"] == 1
+    assert cfg["routing"]["fallback"]["implementer"] == {"model": "opus", "effort": "medium"}
+    assert cfg["docs"]["paths"] == ["README.md", "docs/", "spec/"]
+    assert "plan_weekly_share" not in cfg["budget"]
+    text = (tmp_path / "harness.toml").read_text(encoding="utf-8")
+    assert "max_parallel_writers = 1              # D-128" in text
+    assert any("dropped keys" in m and "budget.plan_weekly_share" in m for m in msgs)
+    assert all(not m.startswith("updated") for m in cli.init_project(tmp_path, force=True))
+
+
 def test_doctor_on_initialised_repo(project: Path) -> None:
     rep = doctor.run(project, offline=True)
     by = {name: (lv, msg) for lv, name, msg in rep.items}
@@ -261,7 +290,7 @@ def test_config_validation(tmp_path: Path) -> None:
 
 
 def test_reports_max_words_config(tmp_path: Path) -> None:
-    assert config.defaults()["reports"]["max_words"] == 300
+    assert config.defaults()["reports"]["max_words"] == 450  # the agent prompts say 300
     assert "provider" not in config.defaults()["jev"] and "summary_max_words" not in config.defaults()["limits"]
     (tmp_path / "harness.toml").write_text("[reports]\nmax_words = 0\n")
     with pytest.raises(config.ConfigError) as e:
@@ -359,7 +388,9 @@ GOOD_REPORT = ("<!-- T-001 attempt 1 · implementer · sonnet/medium -->\n## Res
     ("<!-- header -->\n   \n", False, "empty"),
     ("## Result: done\n## Changes\nx\n## Open issues\n", False, "missing section(s): ## Acceptance criteria"),
     ("## Results\n## Changes\n## Acceptance criteria\n## Open issues\n", False, "missing section(s): ## Result"),
-    (GOOD_REPORT + "word " * 300, False, "words, limit 300"),
+    (GOOD_REPORT + "word " * 350, True, ""),  # a little over the 300 the agents are told: accepted
+    (GOOD_REPORT + "word " * 450, True, "over reports.max_words = 450: accepted"),  # noted, no fix round for it
+    (GOOD_REPORT + "word " * 900, False, "words, limit 900"),
 ])
 def test_report_valid(tmp_path: Path, text: str | None, passed: bool, needle: str) -> None:
     if text is not None:
@@ -381,8 +412,11 @@ def test_mcp_tools_registered(project: Path) -> None:
     server = build_server(project)
     tools = asyncio.run(server.list_tools())
     names = {t.name for t in tools}
-    assert names == {"submit_plan", "get_status", "get_ready_batch", "route_task", "decide_task", "submit_review", "ask_owner"}
+    assert names == {"submit_plan", "get_status", "get_ready_batch", "route_task", "decide_task", "submit_review",
+                     "get_task_context"}
     assert not any("approve" in n for n in names)
+    with_ask = asyncio.run(build_server(project, ask_owner_tool=True).list_tools())  # channel.ask_owner_tool = true
+    assert {t.name for t in with_ask} == names | {"ask_owner"}
 
 
 def test_mcp_submit_and_status(project: Path) -> None:
@@ -430,3 +464,13 @@ def test_recorded_payload_is_redacted() -> None:
                              "tool_response": {"stdout": f"Bearer {key}"}}, 10000)
     assert key not in stored
     json.loads(stored)  # still valid JSON
+
+
+def test_config_is_parsed_once_but_never_shared(project: Path) -> None:
+    first = config.load(project)
+    first["dashboard"]["poll_ms"] = -1
+    first["routing"]["allowed_tiers"].clear()
+    assert config.load(project)["dashboard"]["poll_ms"] > 0 and config.defaults()["routing"]["allowed_tiers"]
+    f = project / "harness.toml"
+    f.write_text("[dashboard]\npoll_ms = 4321\n", encoding="utf-8")
+    assert config.load(project)["dashboard"]["poll_ms"] == 4321  # an edit counts at once

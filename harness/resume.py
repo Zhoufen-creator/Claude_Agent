@@ -62,9 +62,11 @@ def reset_interrupted(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 
 
 def prompt_notes(conn: sqlite3.Connection, plan_id: str, task_id: str, attempt: int) -> str | None:
-    """The note for the next work dispatch when the latest writer run of this attempt was interrupted."""
+    """The note for a work dispatch when the writer run before it, in this attempt, was interrupted. The open run (the
+    subagent asking for its brief) and dispatches that never started are not the run before it."""
     last = db.one(conn, "SELECT outcome FROM runs WHERE plan_id=? AND task_id=? AND role='work' AND attempt=?"
-                        " ORDER BY id DESC LIMIT 1", (plan_id, task_id, attempt))
+                        " AND ended_at IS NOT NULL AND outcome != ? ORDER BY id DESC LIMIT 1",
+                  (plan_id, task_id, attempt, NOT_STARTED))
     return PROMPT_NOTE if last and last["outcome"] == INTERRUPTED else None
 
 
@@ -101,3 +103,100 @@ def startup_text(conn: sqlite3.Connection, cfg: dict[str, Any], moved: list[dict
             for m in moved))
     lines.append(status.digest(conn, cfg, header=False))
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- dispatches that never started
+
+NOT_STARTED = "not_started"
+
+
+def _unstarted(conn: sqlite3.Connection) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Open runs the guard opened whose subagent may never have started: (certain, maybe).
+
+    A refused Agent call (auto mode, a deny rule, the owner saying no) leaves a `dispatched` run with no agent,
+    because Claude Code sends no hook event after the PreToolUse that refused it. A started one has a
+    SubagentStart of its agent type in its session, and its PostToolUse(Agent) pairs it by tool_use_id. Per
+    session and agent type, the starts no run has claimed are counted against the open runs: none at all means
+    every open run of that group never started (`certain`); fewer starts than runs means some did not, but not
+    which (`maybe`): only the orchestrator knows which call came back refused."""
+    runs = db.rows(conn, "SELECT * FROM runs WHERE ended_at IS NULL AND outcome='dispatched' AND agent_id IS NULL"
+                         " ORDER BY started_at, id")
+    if not runs:
+        return [], []
+    since = runs[0]["started_at"]
+    launched = {e["tool_use_id"] for e in db.rows(conn, "SELECT tool_use_id FROM events WHERE hook_event='PostToolUse'"
+                                                        " AND tool_name='Agent' AND ts >= ?", (since,))}
+    runs = [r for r in runs if not (r["tool_use_id"] and r["tool_use_id"] in launched)]
+    claimed = {r["agent_id"] for r in db.rows(conn, "SELECT agent_id FROM runs WHERE agent_id IS NOT NULL")}
+    starts = [s for s in db.rows(conn, "SELECT ts, session_id, agent_id, agent_type FROM events WHERE"
+                                       " hook_event='SubagentStart' AND ts >= ?", (since,))
+              if s["agent_id"] and s["agent_id"] not in claimed]
+    certain: list[dict[str, Any]] = []
+    maybe: list[dict[str, Any]] = []
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for r in runs:
+        groups.setdefault((r["session_id"], r["agent_type"]), []).append(r)
+    for (session, atype), group in groups.items():
+        first = group[0]["started_at"]
+        n = len({s["agent_id"] for s in starts if s["session_id"] == session and s["agent_type"] == atype
+                 and s["ts"] >= first})
+        if n == 0:
+            certain += group
+        elif n < len(group):
+            maybe += group
+    return certain, maybe
+
+
+def _turn_ended(conn: sqlite3.Connection, run: dict[str, Any]) -> bool:
+    """The orchestrator's turn that made the Agent call has ended (Stop): every tool call of it is resolved, so
+    a subagent that has not started by now never will."""
+    return db.one(conn, "SELECT 1 AS x FROM events WHERE hook_event='Stop' AND agent_id IS NULL AND session_id=?"
+                        " AND ts > ? LIMIT 1", (run["session_id"], run["started_at"])) is not None
+
+
+def release_unstarted(conn: sqlite3.Connection, task_id: str | None = None, role: str | None = None) -> list[dict[str, Any]]:
+    """Close the guard's runs whose Agent call never started a subagent and undo what the guard did: the run
+    becomes `not_started`, its routing decision can be used again, and the task goes back to `routed` (work) or
+    `awaiting_decision` (review).
+
+    A run is released when its orchestrator turn has ended and it certainly never started, or (with `task_id`
+    and `role`) when the orchestrator routes that same task and role again: it does that only after the Agent
+    call's result came back, so it also settles which run of an ambiguous group was the refused one.
+    Returns what was released."""
+    out: list[dict[str, Any]] = []
+    with db.tx(conn):
+        certain, maybe = _unstarted(conn)
+        for r in certain + maybe:
+            asked = task_id is not None and r["task_id"] == task_id and r["role"] == role
+            if not (asked or (r in certain and _turn_ended(conn, r))):
+                continue
+            ts = db.now()
+            conn.execute("UPDATE runs SET outcome=?, ended_at=? WHERE id=?", (NOT_STARTED, ts, r["id"]))
+            if r["decision_id"]:
+                conn.execute("UPDATE routing_decisions SET consumed_at=NULL WHERE id=?", (r["decision_id"],))
+            if r["role"] not in ("work", "review") or not r["task_id"] or not r["plan_id"]:
+                out.append({"task_id": None, "role": r["role"], "agent_type": r["agent_type"]})
+                continue
+            t = db.one(conn, "SELECT status FROM tasks WHERE plan_id=? AND task_id=?", (r["plan_id"], r["task_id"]))
+            moved = None
+            if r["role"] == "work" and t and t["status"] == "running":
+                moved = "routed"
+            elif r["role"] == "review" and t and t["status"] == "reviewing":
+                moved = "awaiting_decision"
+            if moved:
+                conn.execute("UPDATE tasks SET status=?, updated_at=? WHERE plan_id=? AND task_id=?",
+                             (moved, ts, r["plan_id"], r["task_id"]))
+            who = "writer" if r["role"] == "work" else "reviewer"
+            now_status = moved or (t["status"] if t else "unchanged")
+            conn.execute("INSERT INTO alerts(ts, level, kind, task_id, message) VALUES (?,?,?,?,?)",
+                         (ts, "warn", "dispatch_not_started", r["task_id"],
+                          f"{r['task_id']}: the {who} dispatch never started a subagent (the Agent call was refused "
+                          f"after the harness guard allowed it, e.g. by auto mode); task is {now_status} again, "
+                          "dispatch it again"))
+            out.append({"task_id": r["task_id"], "role": r["role"], "status": moved})
+    return out
+
+
+def has_unstarted(conn: sqlite3.Connection, task_id: str, role: str) -> bool:
+    certain, maybe = _unstarted(conn)
+    return any(r["task_id"] == task_id and r["role"] == role for r in certain + maybe)

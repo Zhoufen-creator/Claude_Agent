@@ -1,0 +1,13 @@
+{% from "_macros.html" import col_class, summary_block %}
+{% set t = d.task %}{% set c = d.card %}
+<div class="sheet-head">
+  <div><div class="small muted">{{ jobs.get(t.agent, t.agent) }} · {{ t.task_id }}</div><h2 id="peek-title">{{ t.title }}</h2></div>
+  <button type="button" class="sheet-x" data-close aria-label="Close">×</button>
+</div>
+<div class="sheet-body">
+  <p><span class="chip c-{{ col_class(t.effective_status) }}">{{ d.status_label }}</span> {{ d.story }}{% if t.attempt > 1 %} · attempt {{ t.attempt }} of {{ d.max_attempts }}{% endif %}</p>
+  {% if summary_on %}{{ summary_block(dict(c, id=t.task_id), src=base ~ '/p/summary/' ~ t.task_id, queued=true) }}
+  {% else %}<p>{{ c.description }}</p>{% endif %}
+</div>
+<div class="sheet-foot"><div class="actions"><span class="grow"></span><button type="button" class="btn" data-close>Close</button>
+  <a class="btn primary" href="{{ base }}/tasks/{{ t.task_id }}">Full history</a></div></div>

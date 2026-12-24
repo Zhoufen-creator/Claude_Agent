@@ -19,26 +19,26 @@
   <div class="label">Claude usage · 5-hour window</div>
   {% set v = u.five_hour_pct if u else none %}
   <div class="value">{{ v | pct }}</div>
-  <div class="sub">{% if u %}resets {{ u.five_hour_resets_at | reset }}{% if bc %} · harness pauses at {{ bc.five_hour_stop }}%{% endif %}{% else %}not reported yet{% endif %}</div>
+  <div class="sub">{% if u and u.five_hour_over %}reset since the last reading ({{ u.ts | when }}){% elif u %}resets {{ u.five_hour_resets_at | reset }}{% if bc %} · harness pauses at {{ bc.five_hour_stop }}%{% endif %}{% else %}not reported yet{% endif %}</div>
   <div class="meter {{ 'bad' if bc and v is not none and v >= bc.five_hour_stop else ('warn' if bc and v is not none and v >= bc.five_hour_warn else '') }}"><span style="width: {{ v or 0 }}%"></span></div>
 </div>
 <div class="tile">
   <div class="label">Claude usage · this week</div>
   {% set w = u.seven_day_pct if u else none %}
   <div class="value">{{ w | pct }}</div>
-  <div class="sub">{% if u %}resets {{ u.seven_day_resets_at | reset }}{% if bc %} · pauses at {{ bc.weekly_stop }}%{% endif %}{% else %}not reported yet{% endif %}</div>
+  <div class="sub">{% if u and u.seven_day_over %}reset since the last reading ({{ u.ts | when }}){% elif u %}resets {{ u.seven_day_resets_at | reset }}{% if bc %} · pauses at {{ bc.weekly_stop }}%{% endif %}{% else %}not reported yet{% endif %}</div>
   <div class="meter {{ 'bad' if bc and w is not none and w >= bc.weekly_stop else ('warn' if bc and w is not none and w >= bc.weekly_warn else '') }}"><span style="width: {{ w or 0 }}%"></span></div>
 </div>
 {%- endmacro %}
 
-{% macro terminal_banner(b) -%}
-{% if b %}<div class="callout refused banner" role="alert"><strong>Claude Code is waiting for you in the terminal</strong>{% if b.message %}: {{ b.message }}{% endif %} <span class="muted small">({{ b.ts | when }})</span></div>{% endif %}
+{% macro terminal_banner(b, base) -%}
+{% if b %}<div class="callout refused banner" role="alert"><strong>Claude Code is waiting for you in the terminal</strong>{% if b.message %}: {{ b.message }}{% endif %} <span class="muted small">({{ b.ts | when }})</span> <a href="{{ base }}/terminal"><strong>Open the terminal</strong></a></div>{% endif %}
 {%- endmacro %}
 
 {% macro delivery_state(m, cfg) -%}
 {% set label = {'pending': 'waiting to be sent', 'sent': 'sent to Claude Code', 'seen': 'picked up by the orchestrator'}[m.status] %}
 <span class="chip {{ 'c-done' if m.status == 'seen' else ('c-attention' if m.late else 'c-awaiting') }}">{{ label }}</span>
-{% if m.late %}<div class="small bad">Not picked up after {{ cfg.channel.ack_timeout_s }} s. Write "continue" in the Claude Code terminal, or start it with <code>harness up</code>.</div>{% endif %}
+{% if m.late %}<div class="small bad">Not picked up after {{ cfg.channel.ack_timeout_s }} s. Write "continue" to Claude Code on the Terminal page, or start it there (<code>harness up</code>).</div>{% endif %}
 {%- endmacro %}
 
 {% macro deliveries(items, cfg) -%}
@@ -66,8 +66,10 @@
 
 {# Owner summary of one card (D-128). With `src` it is a placeholder that loads the summary once (hx-preserve keeps
    it across the page's polling); without, it renders `s` (a summary or none) with the original card under Chi tiết. #}
-{% macro summary_block(t, s=none, src=none, model=none) -%}
-<div class="owner-summary" id="sum-{{ t.id }}" hx-preserve="true"{% if src %} hx-get="{{ src }}" hx-trigger="load" hx-swap="outerHTML"{% endif %}>
+{% macro summary_block(t, s=none, src=none, model=none, queued=false) -%}
+{# queued: loaded one at a time by dashboard.js (a page with many cards would otherwise take every browser
+   connection with summary requests that wait on the single summary lock, and the review's Send would wait behind them) #}
+<div class="owner-summary" id="sum-{{ t.id }}" hx-preserve="true"{% if src and queued %} data-summary-src="{{ src }}"{% elif src %} hx-get="{{ src }}" hx-trigger="load" hx-swap="outerHTML"{% endif %}>
   {% if src %}<div class="small muted">Đang tóm tắt…</div>
   {% elif s %}<div class="sum-main"><strong>Việc chính:</strong> {{ s.main | ticks }}</div>
   <div class="sum-steps"><strong>Sẽ làm:</strong><ul>{% for x in s.steps %}<li>{{ x | ticks }}</li>{% endfor %}</ul></div>

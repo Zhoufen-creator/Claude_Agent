@@ -265,7 +265,7 @@ def test_pair_relations_table_exists_in_a_new_database(project, cfg) -> None:  #
     try:
         cols = {r[1] for r in c.execute("PRAGMA table_info(pair_relations)").fetchall()}
         assert {"plan_id", "task_a", "task_b", "card_key", "related", "source", "score"} <= cols
-        assert db.SCHEMA_VERSION == "4"
+        assert db.SCHEMA_VERSION == "6"
     finally:
         c.close()
 

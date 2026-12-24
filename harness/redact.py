@@ -15,6 +15,9 @@ _SECRET_PATTERNS = [
     re.compile(r"sk-[A-Za-z0-9_\-]{16,}"),
     re.compile(r"apikey_[A-Za-z0-9_\-]{16,}"),  # TypeSafe keys
     re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]{16,}"),
+    re.compile(r"gsk_[A-Za-z0-9]{16,}"),  # Groq keys
+    re.compile(r"AIza[A-Za-z0-9_\-]{30,}"),  # Google API keys, older form
+    re.compile(r"\bAQ\.[A-Za-z0-9_\-]{20,}"),  # Google API keys, newer form
     re.compile(r"AKIA[0-9A-Z]{16}"),
     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
     re.compile(r"xox[abpr]-[A-Za-z0-9\-]{10,}"),

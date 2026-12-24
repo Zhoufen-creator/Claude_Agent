@@ -120,7 +120,7 @@ def test_full_lifecycle(project: Path, cfg, conn) -> None:  # type: ignore[no-un
     out = service.decide_task(conn, project, cfg, "T-001", "accept", "checks and review pass")
     assert out["status"] == "done" and "git commit" in out["next"]
     assert status.task(conn, pid, "T-002")["effective_status"] == "ready"
-    s = service.get_status(conn, cfg)
+    s = service.get_status(conn, cfg, task_ids=["T-001"])
     assert s["counts"] == {"done": 1, "ready": 1} and s["tasks"][0]["last_review"]["verdict"] == "pass"
 
     # a resumed writer that stops again must not reopen the accepted task

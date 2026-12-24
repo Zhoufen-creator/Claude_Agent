@@ -1,7 +1,8 @@
 """A card's `context` field (D-129, ARCHITECTURE §8.3, §8.5, INTEGRATION §4).
 
-An entry is either a doc reference — `<path> §<number>` or `<path>#<heading text>` — that names one heading of a
-file under `[docs].paths`, or the path of a file the worker should read first. Plan validation uses `problems`;
+An entry is either a doc reference — `<path> §<number>`, `<path>#<heading text>` or, for headings that begin with an
+id, `<path> D-018` — that names one heading of a file under `[docs].paths`, or the path of a file the worker should
+read first. `<path> §3.3, §3.4` names several headings of one file. Plan validation uses `problems`;
 the guard uses `section` to put the referenced text into the dispatch prompt.
 """
 
@@ -22,6 +23,9 @@ FOLLOWING_HEADINGS = ("## Previous attempt", "## Interrupted run", "## Rules")
 
 _BY_NUMBER = re.compile(r"^(?P<path>\S.*?)\s+§\s*(?P<num>\d+(?:\.\d+)*)\.?\s*$")
 _BY_HEADING = re.compile(r"^(?P<path>[^#\s][^#]*?)\s*#\s*(?P<heading>\S.*?)\s*$")
+_ID = r"[A-Z][A-Z0-9]*(?:-[A-Z]+)*-\d+"
+_BY_ID = re.compile(rf"^(?P<path>\S.*?\.md)\s+(?P<heading>{_ID})$")
+_SEVERAL = re.compile(rf"^(?P<path>\S.*?)\s+(?P<refs>(?:§\s*\d[\d.]*|{_ID})(?:\s*(?:,|;|&|and)\s*(?:§\s*\d[\d.]*|{_ID}))+)\s*$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 _NUMBER_PREFIX = re.compile(r"^§?\s*\d+(?:\.\d+)*\.?\s+")
@@ -47,7 +51,18 @@ def parse_ref(entry: str) -> DocRef | None:
     m = _BY_HEADING.match(text)
     if m:
         return DocRef(plat.to_posix_rel(m["path"]), None, m["heading"])
+    m = _BY_ID.match(text)
+    if m:
+        return DocRef(plat.to_posix_rel(m["path"]), None, m["heading"])
     return None
+
+
+def split_entry(entry: str) -> list[str]:
+    """`docs/X.md §3.3, §3.4` as one entry per section; any other entry unchanged."""
+    m = _SEVERAL.match(entry.strip())
+    if not m:
+        return [entry]
+    return [f"{m['path']} {r}" for r in re.findall(rf"§\s*\d[\d.]*|{_ID}", m["refs"])]
 
 
 def _norm(s: str) -> str:
@@ -82,6 +97,8 @@ def _matches(ref: DocRef, heading: str) -> bool:
         return m is not None and m.group(1) == ref.number
     want = _norm(ref.heading or "")
     # "#Cart page" names "## 2. Cart page" too: the heading text with or without its section number
+    if re.fullmatch(_ID, ref.heading or ""):  # "D-018" names "## D-018 Any title"
+        return re.match(rf"{re.escape(want)}(?![\w-])", _norm(heading)) is not None
     return _norm(heading) == want or _norm(_NUMBER_PREFIX.sub("", heading)) == want
 
 
@@ -125,9 +142,15 @@ def problems(entries: list[Any], root: Path, cfg: dict[str, Any], dep_files: set
     for i, entry in enumerate(entries):
         if not isinstance(entry, str):
             continue
-        ref = parse_ref(entry)
-        if ref is not None:
-            if not is_doc_path(ref.path, docs_paths):
+        for part in split_entry(entry):
+            ref = parse_ref(part)
+            if ref is None:
+                rel = plat.to_posix_rel(part.strip())
+                if not rel or not ((root / rel).is_file() or rel in deps):
+                    out.append((i, f"{part!r} is neither an existing file nor in the files of a task in depends_on",
+                                "list a file that exists, a file a dependency creates, or a doc section "
+                                "(`docs/X.md §3.2` / `docs/X.md#Heading`)"))
+            elif not is_doc_path(ref.path, docs_paths):
                 out.append((i, f"{ref.path} is not under [docs].paths ({', '.join(docs_paths)})",
                             "reference a section of a project doc, or list the file by its path alone"))
             elif not (root / ref.path).is_file():
@@ -135,12 +158,6 @@ def problems(entries: list[Any], root: Path, cfg: dict[str, Any], dep_files: set
             elif extract(root, ref) is None:
                 out.append((i, f"no heading matches {ref.label!r} in {ref.path}",
                             "copy the section number (`<path> §3.2`) or the exact heading text (`<path>#Heading`)"))
-            continue
-        rel = plat.to_posix_rel(entry.strip())
-        if not rel or not ((root / rel).is_file() or rel in deps):
-            out.append((i, f"{entry!r} is neither an existing file nor in the files of a task in depends_on",
-                        "list a file that exists, a file a dependency creates, or a doc section "
-                        "(`docs/X.md §3.2` / `docs/X.md#Heading`)"))
     return out
 
 
@@ -154,9 +171,7 @@ def section(root: Path, cfg: dict[str, Any], entries: list[Any] | None) -> str:
     parts = [SECTION_HEADING, ""]
     files: list[str] = []
     unresolved: list[str] = []
-    for entry in entries or []:
-        if not isinstance(entry, str) or not entry.strip():
-            continue
+    for entry in [part for e in entries or [] if isinstance(e, str) and e.strip() for part in split_entry(e)]:
         try:
             ref = parse_ref(entry)
             if ref is None:

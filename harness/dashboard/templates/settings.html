@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block main %}
+<div id="settings" data-url="{{ base }}/settings">
+<h1>Settings</h1>
+<p class="muted small" style="margin-top:0">For {{ project.name }}. Saved to its <code>harness.toml</code>; the previous version is kept in <code>.harness/harness.toml.prev</code>. Changes apply from the next task.</p>
+{% if d.problems %}<div class="callout err"><strong>This file has an error, so the harness cannot use it.</strong> {{ d.problems | join('; ') }}. Repair it below.</div>
+{% else %}
+<form id="set-form" class="set-form" autocomplete="off">
+  <div class="set-grid">
+  {% for g in groups %}
+  <fieldset class="panel"><legend>{{ g.title }}</legend>
+    {% for f in g.fields %}{% set v = d['values'][f.path] %}{% set std = d.defaults[f.path] %}
+    <label class="set-row {{ 'wide' if f.kind == 'lines' }}">
+      <span><span class="set-label">{{ f.label }}</span>{% if f.help %}<span class="set-help">{{ f.help }}</span>{% endif %}</span>
+      {% if f.kind == 'bool' %}<input type="checkbox" name="{{ f.path }}"{% if v %} checked{% endif %}>
+      {% elif f.kind == 'choice' %}<select name="{{ f.path }}">{% for o in f.options %}<option{% if o == v %} selected{% endif %}>{{ o }}</option>{% endfor %}</select>
+      {% elif f.kind == 'lines' %}<textarea name="{{ f.path }}" class="mono" rows="{{ [v | length + 1, 4] | max }}" spellcheck="false">
+{{ v | join('\n') }}</textarea>
+      {% else %}<input type="number" step="1" min="{{ f.min }}"{% if f.max is defined %} max="{{ f.max }}"{% endif %} name="{{ f.path }}" value="{{ v }}" title="Default: {{ std }}">{% endif %}
+    </label>
+    {% endfor %}
+  </fieldset>
+  {% endfor %}
+  </div>
+  <div class="sendbar"><div class="actions"><span class="muted small" id="set-state" role="status">No changes</span><span class="grow"></span>
+    <button type="submit" class="btn primary" disabled>Save</button></div></div>
+</form>
+{% endif %}
+<details class="panel set-file"{% if d.problems %} open{% endif %}><summary>Edit the whole file</summary>
+  <p class="muted small">Every setting with its explanation. The file is checked before it is saved.</p>
+  <form id="set-raw" autocomplete="off">
+    <textarea name="text" class="mono" rows="28" spellcheck="false" wrap="off" aria-label="harness.toml">
+{{ d.text }}</textarea>
+    <div class="actions"><span class="grow"></span><button type="submit" class="btn primary" disabled>Save file</button></div>
+  </form>
+</details>
+<p id="set-error" class="callout err" role="alert" hidden></p>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  var box = document.getElementById("settings"), form = document.getElementById("set-form"), raw = document.getElementById("set-raw");
+  var error = document.getElementById("set-error"), sha = {{ d.sha | tojson }}, leaving = false;
+  function valueOf(el) { return el.type === "checkbox" ? el.checked : el.value; }
+  function inputs(f) { return f ? Array.prototype.slice.call(f.elements).filter(function (el) { return el.name; }) : []; }
+  inputs(form).concat(inputs(raw)).forEach(function (el) { el.first = valueOf(el); });
+  function changed(f) { return inputs(f).filter(function (el) { return valueOf(el) !== el.first; }); }
+  function update() {
+    var n = changed(form).length;
+    if (form) {
+      form.querySelector("[type=submit]").disabled = !n;
+      document.getElementById("set-state").textContent = n ? n + " change" + (n > 1 ? "s" : "") + " not saved" : "No changes";
+      inputs(form).forEach(function (el) { el.closest(".set-row").classList.toggle("changed", valueOf(el) !== el.first); });
+    }
+    raw.querySelector("[type=submit]").disabled = !changed(raw).length;
+  }
+  function send(body, other) {
+    if (changed(other).length && !window.confirm("Your other changes on this page are not saved and will be lost. Go on?")) return;
+    body.sha = sha;
+    error.hidden = true;
+    window.HARNESS.postJSON(box.dataset.url, body, function (message) {  // a refusal stays on the page, with the typed values
+      error.textContent = message;
+      error.hidden = false;
+      error.scrollIntoView({block: "nearest"});
+    }).then(function (ok) {
+      if (!ok) return;
+      leaving = true;
+      setTimeout(function () { window.location.reload(); }, 1200);  // time to read the message
+    });
+  }
+  if (form) form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var values = {};
+    changed(form).forEach(function (el) { values[el.name] = valueOf(el); });
+    send({values: values}, raw);
+  });
+  raw.addEventListener("submit", function (e) { e.preventDefault(); send({text: raw.elements.text.value}, form); });
+  box.addEventListener("input", update);
+  window.addEventListener("beforeunload", function (e) { if (!leaving && (changed(form).length || changed(raw).length)) e.preventDefault(); });
+  update();
+})();
+</script>
+{% endblock %}

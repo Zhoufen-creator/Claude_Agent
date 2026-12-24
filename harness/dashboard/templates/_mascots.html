@@ -1,0 +1,42 @@
+{# Two original mascots for the banner, shown until the owner adds pictures of their own (see stickers.py).
+   Motion is in theme.css. #}
+{% macro shard() -%}
+<svg class="mascot m-shard" viewBox="0 0 120 120" role="img" aria-label="Shard, a small crystal">
+  <defs>
+    <linearGradient id="sh-l" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd3e6"/><stop offset="1" stop-color="#f28dbd"/></linearGradient>
+    <linearGradient id="sh-r" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f7a9cf"/><stop offset="1" stop-color="#b98be6"/></linearGradient>
+  </defs>
+  <g class="m-body">
+    <path d="M60 10 26 46 40 104 60 110Z" fill="url(#sh-l)"/>
+    <path d="M60 10 94 46 80 104 60 110Z" fill="url(#sh-r)"/>
+    <path d="M60 10 26 46 60 54Z" fill="#fff" opacity=".45"/>
+    <path d="M60 10 94 46 60 54Z" fill="#fff" opacity=".2"/>
+    <path d="M60 10 94 46 80 104 60 110 40 104 26 46Z" fill="none" stroke="#a04a8c" stroke-width="2.5" stroke-linejoin="round"/>
+    <g class="m-eyes" fill="#4a2350"><ellipse cx="49" cy="70" rx="3.6" ry="5"/><ellipse cx="71" cy="70" rx="3.6" ry="5"/></g>
+    <path d="M54 80q6 6 12 0" fill="none" stroke="#4a2350" stroke-width="2.5" stroke-linecap="round"/>
+    <g fill="#ff6fa5" opacity=".55"><ellipse cx="42" cy="79" rx="4.5" ry="2.6"/><ellipse cx="78" cy="79" rx="4.5" ry="2.6"/></g>
+  </g>
+  <g fill="#fff" stroke="#d777ae" stroke-width="1.2">
+    <path class="m-twinkle" d="M16 24l2.5 6 6 2.5-6 2.5-2.5 6-2.5-6-6-2.5 6-2.5z"/>
+    <path class="m-twinkle late" d="M104 78l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>
+  </g>
+</svg>
+{%- endmacro %}
+
+{% macro ripple() -%}
+<svg class="mascot m-ripple" viewBox="0 0 120 120" role="img" aria-label="Ripple, a small drop of water">
+  <defs><linearGradient id="ri-b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbe8ff"/><stop offset=".5" stop-color="#e2c1f8"/><stop offset="1" stop-color="#b583ea"/></linearGradient></defs>
+  <g fill="none" stroke="#b583ea" stroke-width="2"><ellipse class="m-ring" cx="60" cy="108" rx="40" ry="7"/><ellipse class="m-ring late" cx="60" cy="108" rx="40" ry="7"/></g>
+  <g class="m-body">
+    <path d="M60 14C68 34 92 50 92 74a32 30 0 0 1-64 0C28 50 52 34 60 14Z" fill="url(#ri-b)" stroke="#7c47b5" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M38 72c0-10 6-17 11-22" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".8"/>
+    <g class="m-eyes" fill="#43205f"><ellipse cx="50" cy="74" rx="3.6" ry="5"/><ellipse cx="72" cy="74" rx="3.6" ry="5"/></g>
+    <path d="M56 84q5 5 10 0" fill="none" stroke="#43205f" stroke-width="2.5" stroke-linecap="round"/>
+    <g fill="#ff9cc8" opacity=".7"><ellipse cx="43" cy="83" rx="4.5" ry="2.6"/><ellipse cx="79" cy="83" rx="4.5" ry="2.6"/></g>
+  </g>
+  <g fill="#fff" stroke="#a26bd8" stroke-width="1.2">
+    <path class="m-twinkle" d="M100 26l2.5 6 6 2.5-6 2.5-2.5 6-2.5-6-6-2.5 6-2.5z"/>
+    <path class="m-twinkle late" d="M18 50l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>
+  </g>
+</svg>
+{%- endmacro %}

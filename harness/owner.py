@@ -101,6 +101,24 @@ def answer(conn: sqlite3.Connection, question_id: int, text: str,
     return True, "answer sent to the orchestrator" + note
 
 
+def allow_usage(conn: sqlite3.Connection, cfg: dict[str, Any]) -> tuple[bool, str]:
+    """The Board's "Continue past the limit" button: lift the stops reached now until their windows reset, and tell
+    the orchestrator, in one transaction."""
+    from . import plan as planmod
+    from . import status
+
+    with db.tx(conn):
+        allowed = status.allow_over_limits(conn, cfg)
+        if not allowed:
+            return False, "no usage limit with a known reset time is reached right now; nothing changed"
+        names = " and ".join(status.WINDOW_LABELS[a] for a in allowed)
+        pid = planmod.current_plan_id(conn)
+        rev = planmod.latest_revision(conn, pid) if pid else None
+        add_to_orchestrator(conn, "answer", f"The owner allows dispatches past the {names} limit until it resets: "
+                            "continue.", plan_id=pid, revision=rev["revision"] if rev else None)
+    return True, f"Dispatches may go past the {names} limit until it resets; the orchestrator is told"
+
+
 def ack(conn: sqlite3.Connection, ids: list[int]) -> int:
     """`get_status(ack=[...])`: the orchestrator received these messages."""
     clean = [int(i) for i in ids if str(i).lstrip("-").isdigit()]
@@ -191,3 +209,9 @@ def inbox(conn: sqlite3.Connection, history: int) -> dict[str, Any]:
 def open_count(conn: sqlite3.Connection) -> int:
     r = db.one(conn, "SELECT COUNT(*) AS n FROM owner_messages WHERE direction=? AND status='open'", (TO_OWNER,))
     return int(r["n"]) if r else 0
+
+
+def open_ids(conn: sqlite3.Connection) -> list[int]:
+    """Ids of the open questions to the owner, newest first (the inbox page reloads when they change)."""
+    return [int(r["id"]) for r in db.rows(conn, "SELECT id FROM owner_messages WHERE direction=? AND status='open'"
+                                                " ORDER BY id DESC", (TO_OWNER,))]

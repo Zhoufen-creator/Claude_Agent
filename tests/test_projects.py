@@ -191,6 +191,7 @@ def test_up_has_no_browser_flag(tmp_path: Path) -> None:
 
 def test_down_without_dashboard(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(launcher, "dashboard_state", lambda cfg: "none")
+    monkeypatch.setattr(launcher, "open_terminals", lambda cfg: 0)  # not the owner's real dashboard
     lines: list[str] = []
     assert launcher.stop_dashboard(config.defaults(), out=lines.append) == 0
     assert "nothing to stop" in lines[0]
@@ -204,7 +205,24 @@ def test_down_stale_pid(monkeypatch: pytest.MonkeyPatch) -> None:
     pid_file.write_text("123456", encoding="utf-8")
     killed: list[int] = []
     monkeypatch.setattr(launcher.os, "kill", lambda pid, sig: killed.append(pid))
+    monkeypatch.setattr(launcher, "open_terminals", lambda cfg: 0)  # not the owner's real dashboard
     assert cli.main(["dashboard", "--down"]) == 0  # `harness dashboard --down` replaces `harness down`
+    assert killed == [123456] and not pid_file.exists()
+
+
+def test_down_keeps_a_dashboard_with_open_terminals_unless_forced(monkeypatch: pytest.MonkeyPatch,
+                                                                  capsys: pytest.CaptureFixture[str]) -> None:
+    from harness.dashboard.app import PID_NAME
+
+    pid_file = registry.app_dir() / PID_NAME
+    pid_file.parent.mkdir(parents=True, exist_ok=True)
+    pid_file.write_text("123456", encoding="utf-8")
+    killed: list[int] = []
+    monkeypatch.setattr(launcher.os, "kill", lambda pid, sig: killed.append(pid))
+    monkeypatch.setattr(launcher, "open_terminals", lambda cfg: 1)
+    assert cli.main(["dashboard", "--down"]) == 1
+    assert killed == [] and pid_file.exists() and "--force" in capsys.readouterr().out
+    assert cli.main(["dashboard", "--down", "--force"]) == 0
     assert killed == [123456] and not pid_file.exists()
 
 
@@ -222,7 +240,7 @@ def test_harness_down_removed(capsys: pytest.CaptureFixture[str]) -> None:
 ])
 def test_down_and_set_pin_run_alone(argv: list[str], monkeypatch: pytest.MonkeyPatch,
                                     capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(launcher, "stop_dashboard", lambda cfg, out=print: pytest.fail("must not stop"))
+    monkeypatch.setattr(launcher, "stop_dashboard", lambda cfg, out=print, force=False: pytest.fail("must not stop"))
     monkeypatch.setattr(cli, "set_pin", lambda cfg, ask=None: pytest.fail("must not set a PIN"))
     assert cli.main(argv) == 2
     assert "cannot be combined" in capsys.readouterr().err

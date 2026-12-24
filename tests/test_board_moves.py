@@ -120,7 +120,8 @@ def test_badges(project: Path, cfg, conn, plan2: str) -> None:  # type: ignore[n
     b = client.get(f"/projects/{pid}/p/badges").json()
     assert b["overview"] == 1 and b["inbox"] == 1 and len(b["alert_ids"]) >= 1
     page = client.get(f"/projects/{pid}").text
-    assert 'data-badge="inbox"' in page and "/static/dashboard.js" in page
+    assert 'data-badge="inbox"' not in page and 'data-badge="approval"' in page  # the Inbox left the menu
+    assert "/static/dashboard.js" in page
 
 
 def test_remove_project_needs_login_and_keeps_files(project: Path, cfg, conn, plan2: str) -> None:  # type: ignore[no-untyped-def]
@@ -148,7 +149,7 @@ def test_project_menu_and_rename(project: Path, cfg, conn, plan2: str) -> None: 
     client = TestClient(create_app(cfg), base_url=BASE, follow_redirects=False)
     pid = pid_of(project)
     html = client.get("/p/projects").text
-    assert "data-menu" in html and f'data-rename="{pid}"' in html and ">Edit</button>" in html and ">Delete</button>" in html
+    assert "data-menu" in html and f'data-rename="{pid}"' in html and f'href="/projects/{pid}/settings"' in html and ">Delete</button>" in html
     assert client.post(f"/projects/{pid}/rename", json={"name": "New"}, headers=JSON).status_code == 401
     logged_in(client)
     r = client.post(f"/projects/{pid}/rename", json={"name": "x"}, headers={**JSON, "Origin": "http://evil.example"})

@@ -1,11 +1,18 @@
+{# the two figures share the pages: left = work (board, approval), right = memory (tasks, activity, models); both on the big stage #}
+{%- set st = stage() %}{% set tall = page in ('projects', 'overview', '') or not page %}
+{%- set host = 'both' if tall else ('right' if page in ('tasks', 'activity', 'analytics', 'settings') else 'left') -%}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-host="{{ host }}" data-stage="{{ 'tall' if tall else 'slim' }}" data-pics="{{ st.moods | join(' ') }}">
 <head>
 <meta charset="utf-8">
 <title>{{ title }}{% if project %} · {{ project.name }}{% endif %} · Harness</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>(function () { var t = "bloom"; try { t = localStorage.getItem("harness.theme") || t; } catch (e) { /* storage off */ }
+  document.documentElement.dataset.theme = t; })();</script>
 <script src="/static/htmx.min.js?v={{ asset_v }}"></script>
 <link rel="stylesheet" href="/static/style.css?v={{ asset_v }}">
+<link rel="stylesheet" href="/static/theme.css?v={{ asset_v }}">
+{% block head %}{% endblock %}
 </head>
 <body>
 <header>
@@ -20,17 +27,23 @@
     {% else %}<span class="disabled" aria-disabled="true" title="Open a project first">{{ label }}</span>{% endif %}
     {% endfor %}
   </nav>
+  <button type="button" class="theme-toggle" id="theme-toggle" title="Switch between the Bloom and the plain look" aria-label="Switch theme">✦</button>
 </header>
+<div id="sky" class="bloom-only" aria-hidden="true"></div>
+{% include "_stage.html" %}
 <main>
   {% block main %}
-  <div id="live" hx-get="{{ partial }}" hx-trigger="load, every {{ poll_ms }}ms, refresh" hx-swap="innerHTML">
+  <div id="live" hx-get="{{ partial }}" hx-trigger="load, every {{ poll_ms }}ms [!document.hidden], refresh" hx-swap="innerHTML">
     <p class="muted">Loading…</p>
   </div>
   {% endblock %}
 </main>
+<dialog id="peek" class="sheet" aria-labelledby="peek-title"></dialog>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 <script>window.HARNESS = {base: {{ (base or "") | tojson }}, page: {{ (page or "") | tojson }}, pollMs: {{ (poll_ms or 5000) | tojson }},
   moves: {{ board_moves | tojson }}};</script>
 <script src="/static/dashboard.js?v={{ asset_v }}"></script>
+<script src="/static/theme.js?v={{ asset_v }}"></script>
+{% block scripts %}{% endblock %}
 </body>
 </html>

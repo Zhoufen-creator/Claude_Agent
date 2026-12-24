@@ -12,7 +12,7 @@ paths = ["README.md", "docs/**", "harness.toml", ".mcp.json", ".claude/**",
 snapshot_exclude = [".harness/harness.db*", ".harness/plan.json", ".claude/settings.local.json"]
 
 [jev]
-enabled = false                       # false = fallback-only routing (no key needed). Set true once D-103 is decided.
+enabled = true                       # false = fallback-only routing (no key needed). Set true once D-103 is decided.
 endpoint = "https://api.typesafe.ai/v1/systemone"   # provider switch = endpoint + model (D-117)
 model = "jev-latest"
 api_key_env = "TYPESAFE_API_KEY"
@@ -41,9 +41,9 @@ well_specified_refine_below = 0.3
 well_specified_bump_below = 0.7
 confidence_escalate_below = 0.5
 confidence_bump_below = 0.7
-risk_review_at_or_above = 0.75
+risk_review_at_or_above = 1.0         # cards with review = "required" are always reviewed
 risk_high_at_or_above = 1.5
-complexity_review_at_or_above = 2.0
+complexity_review_at_or_above = 2.4
 max_attempts = 3
 override_min_reason_chars = 10
 review_min_tier = "sonnet"
@@ -69,6 +69,9 @@ Explore = { model = "haiku", effort = "low" }
 [plan]
 require_owner_approval = true         # D-115; no MCP tool can approve
 dashboard_approval = true             # D-125; approval page on the dashboard (owner PIN login)
+shared_warn_tasks = 3                 # submit_plan advises when more tasks than this write the same file or run the same check
+chain_warn_share = 0.5                # ... and when the longest dependency chain holds more than this share of the open tasks
+advice_max_items = 5                  # files or commands named per piece of advice
 pin_min_chars = 6
 pin_max_failures = 5                  # wrong PINs in a row before dashboard login locks
 pin_lockout_s = 600
@@ -81,6 +84,13 @@ enabled = true                        # needs spike S7; false = terminal only, a
 poll_ms = 1000                        # how often the MCP server looks for undelivered owner messages
 ack_timeout_s = 120                   # dashboard warns when a message is not acknowledged in time
 max_message_chars = 4000              # longer review reasons or answers are refused on the page
+ask_owner_tool = false                # true: the orchestrator may also put questions on the dashboard Inbox with an MCP
+                                      # call; false: it asks in the terminal (dashboard Terminal page), fewer tokens
+
+[session]                             # the orchestrator session started by `harness up`; other Claude Code sessions keep yours
+auto_compact_window = 150000          # tokens of context at which it is compacted (state is in the database, so nothing is
+                                      # lost); at least 100000, 0 = Claude Code decides
+claudeai_connectors = false           # claude.ai connectors (Drive, PubMed ...): their tool lists cost tokens in every agent
 
 [limits]
 max_parallel_writers = 3              # D-128: unrelated ready tasks run together, up to this many writers (2 if a bursty Pro window)
@@ -108,6 +118,10 @@ allowlist = ["pytest", "uv run pytest", "python -m pytest", "ruff check", "ruff 
 timeout_s = 300
 total_timeout_s = 840                 # must stay below the subagent-stop hook timeout (900 s)
 max_fix_rounds = 2
+reuse_max_age_s = 1800                # a check that passed on exactly the same files within this time is not run again; 0 = always run
+lock_wait_s = 300                     # one set of checks at a time per project: how long the next one waits for its turn
+lock_poll_s = 0.5
+review_reminders = 1                  # a reviewer that stops with no recorded verdict is sent back this many times
 feedback_lines = 60
 worker_output_lines = 60              # D-129: a worker's own check runs keep only the last N lines (`harness trim`)
 
@@ -115,11 +129,20 @@ worker_output_lines = 60              # D-129: a worker's own check runs keep on
 context_max_entries = 8               # entries allowed in a card's `context` (plan validation)
 context_max_chars = 12000             # doc text inlined per dispatch; longer sections are cut with a note
 repomap_max_lines = 300               # .harness/repomap.md is cut to this many lines
-inject_context = true                 # false: the guard never rewrites the Agent prompt (auto mode refuses a
-                                      # prompt changed after it was approved)
+inject_context = false                # true: the guard adds ## Context to the Agent prompt (updatedInput). Auto mode
+                                      # refuses a call a hook changed after its review, so by default workers fetch it
+                                      # with get_task_context instead
+
+[git]
+commit_on_accept = true               # decide_task(accept) commits the task's own files as "T-xxx: title"
+exclude = ["**/CLAUDE.md", "**/AGENTS.md"]  # never in such a commit, like the protected paths
+timeout_s = 120                       # git and its commit hooks
+list_max = 10                         # changed files outside the card named in the answer
 
 [summary]                             # D-128: owner-facing card summaries on the dashboard (ARCHITECTURE §10.7)
 enabled = true
+provider = "gemini"                   # gemini | groq: that service first ([summary.<name>]), the local model when it cannot
+                                      # answer | ollama: local only
 endpoint = "http://localhost:11434"   # Ollama; must be a loopback address
 model = "qwen3:4b-instruct-2507-q4_K_M"   # the owner's installed model (D-130); check with `ollama list`
 language = "vi"
@@ -127,8 +150,30 @@ timeout_s = 30
 disable_thinking = true               # Qwen 3 answers faster without its thinking mode
 probe_timeout_s = 3                   # D-130: doctor check 15 waits at most this long for Ollama's model list
 
+[summary.gemini]                      # redacted card text is sent to Google (owner's choice, 2026-12-23). On the free tier
+                                      # Google may use it to improve its products; on the paid tier it does not
+endpoint = "https://generativelanguage.googleapis.com/v1beta/openai"   # OpenAI-compatible; https only
+model = "gemini-3.5-flash-lite"
+api_key_env = "GEMINI_API_KEY"        # without this key every summary comes from the local model
+reasoning_effort = "low"              # minimal | low | medium | high
+max_output_tokens = 2048              # reasoning and answer together
+timeout_s = 20
+max_wait_s = 10                       # a rate limit that clears within this is waited out; else the local model writes
+
+[summary.groq]                        # used only with provider = "groq"; redacted card text is sent to this service
+endpoint = "https://api.groq.com/openai/v1"   # OpenAI-compatible; https only
+model = "openai/gpt-oss-120b"
+api_key_env = "GROQ_API_KEY"          # without this key every summary comes from the local model
+reasoning_effort = "low"              # low | medium | high; reasoning tokens count against the free quota
+max_output_tokens = 1024
+timeout_s = 20
+max_wait_s = 10                       # a rate limit that clears within this is waited out (about what the local model
+                                      # needs per card); during a longer one the local model writes the summaries
+
 [reports]
-max_words = 300                       # D-011; final reply = report
+max_words = 450                       # D-011; final reply = report. The agents are told 300; a report over max_words is
+                                      # accepted with a note
+hard_max_words = 900                  # above this it is sent back: that costs another subagent turn
 
 [dashboard]
 host = "127.0.0.1"
@@ -141,7 +186,16 @@ start_timeout_s = 15                  # `harness up` waits this long for a backg
 start_poll_s = 0.25
 page_token_ttl_s = 1800              # review and inbox form tokens: single use, held in server memory (D-125)
 owner_rows = 20                      # inbox and review pages list this many recent owner messages (D-126)
+board_alert_rows = 5                 # the board lists this many open problems (warnings and errors of the current plan)
 project_name_max_chars = 80          # longest project name the all-projects Rename accepts
+
+[terminal]                            # PowerShell inside the dashboard, one per project (owner PIN login)
+enabled = true
+shell = ["powershell.exe", "-NoLogo"]
+start_command = "harness up"          # what "Start harness" types into the shell
+scrollback_chars = 400000             # output kept in server memory and shown again when the page is reopened
+max_cols = 500
+max_rows = 200
 
 [recording]
 max_payload_chars = 4000

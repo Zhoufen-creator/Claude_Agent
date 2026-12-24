@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% from "_macros.html" import terminal_banner, deliveries %}
 {% block main %}
-{{ terminal_banner(owner.banner) }}
+{{ terminal_banner(owner.banner, base) }}
 {% if message %}<div class="callout {{ 'ok' if ok else 'refused' }}" role="status">{{ message }}</div>{% endif %}
 <div class="panel">
   <h1>Questions from the orchestrator</h1>
   {% if not box.open %}
-  <p class="muted">No open questions. When the orchestrator needs a decision it asks here, and the question is repeated in the terminal.</p>
+  <p class="muted">{% if cfg.channel.ask_owner_tool %}No open questions. When the orchestrator needs a decision it asks here, and the question is repeated in the terminal.{% else %}The orchestrator asks its questions in the <a href="{{ base }}/terminal">terminal</a>. Older questions stay listed here.{% endif %}</p>
   {% elif not logged_in %}
   <p>{% if has_pin %}<a href="/login?next={{ base }}/inbox"><strong>Log in with the owner PIN</strong></a> to answer.{% else %}No owner PIN is set: run <code>harness dashboard --set-pin</code> in a terminal, or answer in the Claude Code terminal.{% endif %}</p>
   {% else %}

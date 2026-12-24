@@ -11,24 +11,26 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import sys
 from datetime import datetime
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi import FastAPI, HTTPException, Request, WebSocket
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
 from .. import config, db, owner, pin, registry
-from . import approval, moves, queries, summary
+from . import approval, moves, queries, settings, stage, stickers, summary, terminal
 
 HERE = Path(__file__).resolve().parent
 APP_ID = "cc-harness"
 PID_NAME = "dashboard.pid"
-PAGES = {"overview": "Board", "approval": "Approval", "inbox": "Inbox", "tasks": "Task list", "activity": "Activity",
+PAGES = {"overview": "Board", "terminal": "Terminal", "approval": "Approval", "tasks": "Task list", "activity": "Activity",
          "analytics": "Models"}
 
 
@@ -43,6 +45,16 @@ def _when(ts: str | None) -> str:
         return "-"
     d = d.astimezone()
     return d.strftime("%H:%M:%S") if d.date() == datetime.now().date() else d.strftime("%Y-%m-%d %H:%M")
+
+
+def _clock(ts: str | None) -> str:
+    d = db.parse_ts(ts)
+    return d.astimezone().strftime("%H:%M") if d else "-"
+
+
+def _days(events: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]]]]:
+    """The timeline (already newest first) cut into days."""
+    return [(day, list(items)) for day, items in groupby(events, key=lambda e: str(e["day"]))]
 
 
 def _reset(epoch: int | None) -> str:
@@ -81,20 +93,26 @@ def _pct(v: Any) -> str:
     return "-" if v is None else f"{v:.0f}%"
 
 
-def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
+def create_app(cfg: dict[str, Any] | None = None, terminals: terminal.Terminals | None = None) -> FastAPI:
     """`cfg` holds the server settings (poll interval, registry busy timeout); each project page uses its own."""
+    shells = terminals if terminals is not None else terminal.Terminals()
     app = FastAPI(title="Claude Code Harness", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=str(HERE / "templates"))
     templates.env.filters["local"] = _local
     templates.env.filters["when"] = _when
+    templates.env.filters["clock"] = _clock
+    templates.env.filters["days"] = _days
     templates.env.filters["pct"] = _pct
     templates.env.filters["reset"] = _reset
     templates.env.filters["report"] = _report
     templates.env.filters["ticks"] = _ticks
     templates.env.globals["dict"] = dict
     templates.env.globals["pages"] = PAGES
+    templates.env.globals["jobs"] = queries.JOB
     templates.env.globals["board_moves"] = moves.allowed_moves()
+    templates.env.globals["stickers"] = stickers.groups
+    templates.env.globals["stage"] = stage.pictures
     # cache-busting: the browser must not keep an old stylesheet after an upgrade
     templates.env.globals["asset_v"] = int(max(f.stat().st_mtime for f in (HERE / "static").iterdir()))
     server_cfg = cfg if cfg is not None else config.defaults()
@@ -131,9 +149,42 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         finally:
             conn.close()
 
+    def account_usage() -> dict[str, Any] | None:
+        """The newest usage reading of any registered project. Usage is per account, and only the project whose Claude
+        Code ran last has a fresh reading. Local databases only: no Claude or MCP call, so no tokens."""
+        newest: dict[str, Any] | None = None
+        for p in registry.projects(server_cfg):
+            try:
+                u = with_conn(Path(p["root"]), server_cfg, queries.latest_usage)
+            except (sqlite3.Error, OSError):  # one broken project must not hide the others' reading
+                continue
+            if u and (newest is None or u["ts"] > newest["ts"]):
+                newest = u
+        return queries.usage_view(newest)
+
     @app.get("/healthz")
     def healthz() -> JSONResponse:
         return JSONResponse({"app": APP_ID})
+
+    @app.get("/terminals")
+    def terminals_open() -> JSONResponse:
+        """How many shells this server runs: `harness dashboard --down` would end them."""
+        return JSONResponse({"open": shells.count()})
+
+    def picture(f: Path | None) -> FileResponse:
+        if f is None:
+            raise HTTPException(404, "no such picture")
+        return FileResponse(f, media_type=stickers.media_type(f), headers={"X-Content-Type-Options": "nosniff"})
+
+    @app.get("/stickers/{name}")
+    def sticker(name: str) -> FileResponse:
+        """A picture from the owner's sticker folder (see `stickers`)."""
+        return picture(stickers.files().get(name))
+
+    @app.get("/scene/{name}")
+    def scene_picture(name: str) -> FileResponse:
+        """A picture from the owner's scene folder (see `stage`)."""
+        return picture(stage.files().get(name))
 
     # ------------------------------------------------------------ all projects
 
@@ -141,10 +192,8 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
     def projects_page(request: Request) -> HTMLResponse:
         return page(request, "projects", "/p/projects", "Projects")
 
-    @app.get("/p/projects", response_class=HTMLResponse)
-    def p_projects(request: Request) -> HTMLResponse:
+    def project_items() -> list[dict[str, Any]]:
         items = []
-        usage: dict[str, Any] | None = None
         for p in registry.projects(server_cfg):
             root = Path(p["root"])
             item: dict[str, Any] = {**p, "summary": None, "problem": None}
@@ -154,9 +203,6 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
                 try:
                     pcfg = config.load(root)
                     item["summary"] = with_conn(root, pcfg, lambda c, pc=pcfg: queries.project_summary(c, pc))
-                    u = with_conn(root, pcfg, queries.latest_usage)
-                    if u and (usage is None or u["ts"] > usage["ts"]):
-                        usage = u
                     if item["summary"] is None:
                         item["problem"] = "no harness database yet"
                 except config.ConfigError as e:
@@ -165,7 +211,16 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         order = {"running": 0, "awaiting approval": 1, "active": 2, "idle": 3, "done": 4}
         items.sort(key=lambda i: (i["summary"] or {}).get("last_event") or i["last_seen_at"] or "", reverse=True)
         items.sort(key=lambda i: order.get(i["summary"]["state"], 5) if i["summary"] else 6)  # stable
-        return partial(request, "p_projects.html", {"items": items, "usage": usage})
+        return items
+
+    @app.get("/p/projects", response_class=HTMLResponse)
+    def p_projects(request: Request) -> HTMLResponse:
+        return partial(request, "p_projects.html", {"items": project_items(), "usage": account_usage()})
+
+    @app.get("/p/scene")
+    def scene_all() -> JSONResponse:
+        """What the stage on the all-projects page shows."""
+        return JSONResponse(stage.of_all(project_items()))
 
     # ------------------------------------------------------------ one project
 
@@ -208,9 +263,9 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         return Response(f"refused: {problem}", status_code=403, media_type="text/plain") if problem else None
 
     def login_view(request: Request, next_path: str, message: str | None = None, status_code: int = 200,
-                   proj: dict[str, Any] | None = None) -> HTMLResponse:
+                   proj: dict[str, Any] | None = None, page: str = "approval") -> HTMLResponse:
         return templates.TemplateResponse(request, "login.html", {
-            "page": "approval" if proj else "", "title": "Log in", "project": proj,
+            "page": page if proj else "", "title": "Log in", "project": proj,
             "base": f"/projects/{proj['id']}" if proj else "", "next": next_path, "message": message,
             "has_pin": pin.exists(), "locked_until": pin.locked_until()}, status_code=status_code)
 
@@ -311,6 +366,68 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         ok, msg = approval.decide(root, cfg, plan_id=issued[0], revision=issued[1], form=form)
         return approval_view(request, pid, msg, ok, 200 if ok else 403)
 
+    @app.get("/projects/{pid}/terminal", response_class=HTMLResponse)
+    def terminal_page(request: Request, pid: int) -> HTMLResponse:
+        p, root = project(pid)
+        cfg = project_cfg(root)
+        base = f"/projects/{pid}"
+        off = None if cfg["terminal"]["enabled"] else "The terminal is off for this project (terminal.enabled = false)."
+        off = off or terminal.unavailable()
+        if not off and session_of(request) is None:
+            return login_view(request, f"{base}/terminal", "Log in with the owner PIN to use the terminal.", 200, p,
+                              "terminal")
+        return templates.TemplateResponse(request, "terminal.html", {
+            "page": "terminal", "title": "Terminal", "project": p, "base": base, "off": off,
+            "start_command": cfg["terminal"]["start_command"], "close_login": terminal.CLOSE_LOGIN,
+            "build": sys.getwindowsversion().build if sys.platform == "win32" else 0})
+
+    @app.websocket("/projects/{pid}/terminal/ws")
+    async def terminal_ws(ws: WebSocket, pid: int) -> None:
+        """The shell's input and output (see `terminal`). Refused before the handshake unless it comes from the
+        dashboard's own page; without a valid owner session it is closed before anything is sent."""
+        p = registry.get(pid, server_cfg)
+        if p is None or approval.request_problem(ws.headers.get("host"), ws.headers.get("origin"),
+                                                 server_cfg["dashboard"]["port"]):
+            await ws.close()
+            return
+        token = ws.cookies.get(approval.COOKIE)
+        await ws.accept()
+        if not sessions.touch(token):
+            await ws.close(terminal.CLOSE_LOGIN)
+            return
+        root = Path(p["root"])
+        try:
+            cfg = config.load(root)
+        except config.ConfigError:
+            cfg = None
+        if cfg is None or not cfg["terminal"]["enabled"]:
+            await ws.close()
+            return
+        await terminal.serve(ws, shells, pid, root, cfg,
+                             lambda used: sessions.touch(token) if used else sessions.valid(token))
+
+    @app.post("/projects/{pid}/usage/allow")
+    def usage_allow(request: Request, pid: int) -> JSONResponse:
+        """Go on past the usage limits reached now until they reset (owner session, same origin)."""
+        _, root = project(pid)
+        refused = refuse_request(request)
+        if refused:
+            return JSONResponse({"ok": False, "message": bytes(refused.body).decode()}, status_code=403)
+        if session_of(request) is None:
+            return JSONResponse({"ok": False, "login": f"/login?next=/projects/{pid}",
+                                 "message": "Log in with the owner PIN to go past a usage limit."}, status_code=401)
+        if not (request.headers.get("content-type") or "").startswith("application/json"):
+            return JSONResponse({"ok": False, "message": "expected a JSON request"}, status_code=415)
+        cfg = project_cfg(root)
+        if not db.db_path(root).exists():
+            return JSONResponse({"ok": False, "message": "this project has no harness database yet"}, status_code=409)
+        conn = db.connect(root, cfg)
+        try:
+            ok, msg = owner.allow_usage(conn, cfg)
+        finally:
+            conn.close()
+        return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 409)
+
     @app.get("/projects/{pid}/inbox", response_class=HTMLResponse)
     def inbox_page(request: Request, pid: int) -> HTMLResponse:
         return inbox_view(request, pid)
@@ -339,7 +456,55 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         _, root = project(pid)
         cfg = project_cfg(root)
         data = with_conn(root, cfg, lambda c: queries.board(c, cfg))
-        return partial(request, "p_overview.html", {"d": data, "cfg": cfg, "base": f"/projects/{pid}"})
+        return partial(request, "p_overview.html", {"d": data, "cfg": cfg, "base": f"/projects/{pid}",
+                                                    "usage": account_usage()})
+
+    @app.get("/projects/{pid}/p/scene")
+    def scene_project(pid: int) -> JSONResponse:
+        """What the stage on this project's pages shows."""
+        _, root = project(pid)
+        cfg = project_cfg(root)
+        return JSONResponse(stage.of_project(with_conn(root, cfg, lambda c: queries.board(c, cfg)), f"/projects/{pid}"))
+
+    @app.get("/projects/{pid}/settings", response_class=HTMLResponse)
+    def settings_page(request: Request, pid: int) -> HTMLResponse:
+        """The project's harness.toml as a form and as a file (owner session). Opens a broken file too."""
+        p, root = project(pid)
+        base = f"/projects/{pid}"
+        if session_of(request) is None:
+            return login_view(request, f"{base}/settings", "Log in with the owner PIN to change settings.", 200, p, "settings")
+        try:
+            d = settings.view(root)
+        except (settings.Refused, OSError) as e:
+            raise HTTPException(404, str(e)) from e
+        return templates.TemplateResponse(request, "settings.html", {
+            "page": "settings", "title": "Settings", "project": p, "base": base, "d": d, "groups": settings.GROUPS})
+
+    @app.post("/projects/{pid}/settings")
+    async def settings_save(request: Request, pid: int) -> JSONResponse:
+        """Save harness.toml (owner session, same origin); every refusal leaves the file as it was."""
+        _, root = project(pid)
+        refused = refuse_request(request)
+        if refused:
+            return JSONResponse({"ok": False, "message": bytes(refused.body).decode()}, status_code=403)
+        if session_of(request) is None:
+            return JSONResponse({"ok": False, "login": f"/login?next=/projects/{pid}/settings",
+                                 "message": "Log in with the owner PIN to change settings."}, status_code=401)
+        if not (request.headers.get("content-type") or "").startswith("application/json"):
+            return JSONResponse({"ok": False, "message": "expected a JSON request"}, status_code=415)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        try:
+            cfg = config.load(root)
+        except config.ConfigError:  # the owner is repairing the file
+            cfg = server_cfg
+        try:
+            out = settings.save(root, cfg, body)
+        except settings.Refused as e:
+            return JSONResponse({"ok": False, "message": str(e)}, status_code=e.status_code)
+        return JSONResponse({"ok": True, "message": out["message"], "sha": out["sha"]})
 
     @app.post("/projects/{pid}/remove")
     async def project_remove(request: Request, pid: int) -> JSONResponse:
@@ -353,6 +518,9 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
                                  "message": "Log in with the owner PIN to remove projects."}, status_code=401)
         if not (request.headers.get("content-type") or "").startswith("application/json"):
             return JSONResponse({"ok": False, "message": "expected a JSON request"}, status_code=415)
+        if shells.get(pid) is not None:
+            return JSONResponse({"ok": False, "message": "Its terminal is still open: close it on the project's "
+                                                         "Terminal page first"}, status_code=409)
         if p is None or not registry.remove(pid, server_cfg):
             return JSONResponse({"ok": False, "message": f"unknown project {pid}"}, status_code=404)
         return JSONResponse({"ok": True, "message": f"Removed {p['name']} from the list"})
@@ -390,7 +558,8 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         _, root = project(pid)
         cfg = project_cfg(root)
         data = with_conn(root, cfg, queries.nav_badges)
-        return JSONResponse(data or {"overview": 0, "approval": 0, "inbox": 0, "alert_ids": []})
+        return JSONResponse(data or {"overview": 0, "approval": 0, "inbox": 0, "alert_ids": [], "inbox_ids": [],
+                                     "proposal": None, "terminal_id": 0})
 
     @app.post("/projects/{pid}/board/move")
     async def board_move(request: Request, pid: int) -> JSONResponse:
@@ -429,9 +598,20 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         return partial(request, "p_task.html", {"d": d, "base": f"/projects/{pid}",
                                                 "summary_on": bool(cfg["summary"]["enabled"])})
 
+    @app.get("/projects/{pid}/p/peek/{task_id}", response_class=HTMLResponse)
+    def p_peek(request: Request, pid: int, task_id: str) -> HTMLResponse:
+        """The short view of one task that opens over the board, the task list and the activity page."""
+        _, root = project(pid)
+        cfg = project_cfg(root)
+        d = with_conn(root, cfg, lambda c: queries.task_page(c, cfg, task_id, root))
+        if d is None:
+            raise HTTPException(404, f"unknown task {task_id}")
+        return partial(request, "p_peek.html", {"d": d, "base": f"/projects/{pid}",
+                                                "summary_on": bool(cfg["summary"]["enabled"])})
+
     @app.get("/projects/{pid}/p/summary/{task_id}", response_class=HTMLResponse)
     def p_summary(request: Request, pid: int, task_id: str, revision: int | None = None) -> HTMLResponse:
-        """One card's owner summary (D-128): from the cache, else one Ollama call; the English card on failure."""
+        """One card's owner summary (D-128): from the cache, else one model call; the English card on failure."""
         _, root = project(pid)
         cfg = project_cfg(root)
         card = with_conn(root, cfg, lambda c: queries.card_of(c, task_id, revision))
@@ -440,7 +620,7 @@ def create_app(cfg: dict[str, Any] | None = None) -> FastAPI:
         s = summary.get(cfg, card)
         t = {**card, "id": task_id, "review": card.get("review", "auto")}
         return templates.TemplateResponse(request, "_summary.html", {"t": t, "s": s,
-                                                                     "model": cfg["summary"]["model"]})
+                                                                     "model": s["model"] if s else None})
 
     @app.get("/projects/{pid}/p/activity", response_class=HTMLResponse)
     def p_activity(request: Request, pid: int) -> HTMLResponse:
@@ -477,9 +657,11 @@ def serve(cfg: dict[str, Any], port: int | None = None) -> None:
 
     prefetcher = Prefetcher(cfg)  # summarises newly proposed revisions in the background (D-130)
     prefetcher.start()
+    shells = terminal.Terminals()
     try:
-        uvicorn.run(create_app(cfg), host=host, port=port, log_level="warning")
+        uvicorn.run(create_app(cfg, shells), host=host, port=port, log_level="warning")
     finally:
+        shells.kill_all()
         prefetcher.stop()
         if pid_file.exists() and pid_file.read_text(encoding="utf-8").strip() == str(os.getpid()):
             pid_file.unlink()

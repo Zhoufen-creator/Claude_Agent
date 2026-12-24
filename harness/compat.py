@@ -8,3 +8,14 @@ MIN_CLAUDE_CODE_VERSION: tuple[int, int, int] = (2, 1, 292)
 # The only Claude Code release the owner channel (D-126) was verified on (spike S7). Doctor check 14 WARNs below it
 # when [channel].enabled; it does not raise MIN_CLAUDE_CODE_VERSION (D-127).
 MIN_CLAUDE_CODE_VERSION_CHANNEL: tuple[int, int, int] = (2, 1, 337)
+
+# Environment of the orchestrator session (code.claude.com/docs/en/env-vars): the context size at which it compacts, with
+# the smallest value Claude Code takes, and whether claude.ai connectors are loaded.
+ENV_COMPACT_WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+MIN_COMPACT_WINDOW = 100_000
+ENV_CLAUDEAI_CONNECTORS = "ENABLE_CLAUDEAI_MCP_SERVERS"
+
+# Files under protected paths that Claude Code itself creates and deletes while a session runs (its scheduler's lock).
+# They are never part of a protected-files snapshot, whatever [protect].snapshot_exclude says: one of them appearing
+# during a run failed `docs_unchanged` for work that had touched nothing protected.
+CLAUDE_CODE_STATE_FILES: tuple[str, ...] = (".claude/scheduled_tasks.lock",)

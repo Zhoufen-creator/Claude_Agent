@@ -70,6 +70,13 @@ class Sessions:
             self._items[token] = (item[0], now)
             return True
 
+    def valid(self, token: str | None, now: float | None = None) -> bool:
+        """True if the session is valid, without counting as a use (the terminal checks this for output)."""
+        now = time.time() if now is None else now
+        with self._lock:
+            item = self._items.get(token or "")
+            return item is not None and self._alive(item, now)
+
     def end(self, token: str | None) -> None:
         if token:
             with self._lock:
@@ -159,7 +166,8 @@ def request_problem(host: str | None, origin: str | None, port: int) -> str | No
 
 
 def proposal(conn: sqlite3.Connection) -> dict[str, Any] | None:
-    """The latest proposed revision of the current plan, its tasks and its diff (same content as `plan show`)."""
+    """The latest proposed revision of the current plan, its tasks and its diff (same content as `plan show`).
+    `review_tasks` are the tasks new or changed against the approved revision: only those are reviewed."""
     plan_id = planmod.current_plan_id(conn)
     if not plan_id:
         return None
@@ -169,10 +177,18 @@ def proposal(conn: sqlite3.Connection) -> dict[str, Any] | None:
     obj = json.loads(rev["plan_json"])
     appr = planmod.approved_revision(conn, plan_id)
     base = json.loads(appr["plan_json"]) if appr else None
+    tasks = [{**t, "review": t.get("review", "auto")} for t in obj.get("tasks", [])]
+    ch = planmod.task_changes(base, obj)
+    kind = {**{i: "new" for i in ch["added"]}, **{i: "changed" for i in ch["changed"]}}
+    old_titles = {t["id"]: t.get("title", "") for t in (base or {}).get("tasks", [])}
     return {"plan_id": plan_id, "revision": rev["revision"], "created_at": rev["created_at"], "goal": obj.get("goal"),
             "source_docs": obj.get("source_docs", []), "milestone": obj.get("milestone"),
-            "owner_notes": obj.get("owner_notes"),
-            "tasks": [{**t, "review": t.get("review", "auto")} for t in obj.get("tasks", [])],
+            "owner_notes": obj.get("owner_notes"), "tasks": tasks,
+            "titles": {t["id"]: t["title"] for t in tasks},
+            # only what this revision adds or changes is up for review; the rest was approved before
+            "review_tasks": [{**t, "change": kind[t["id"]]} for t in tasks if t["id"] in kind],
+            "unchanged": [t for t in tasks if t["id"] not in kind],
+            "removed": [{"id": i, "title": old_titles.get(i, "")} for i in ch["removed"]],
             "approved_revision": appr["revision"] if appr else None, "diff": planmod.diff(base, obj)}
 
 
@@ -216,8 +232,9 @@ def decide(root: Path, cfg: dict[str, Any], *, plan_id: str, revision: int,
         rev = planmod.latest_revision(conn, plan_id)
         if rev is None or rev["revision"] != revision or rev["status"] != planmod.PROPOSED:
             return False, "the plan changed since this page was loaded; reload and check it again"
-        task_ids = [t["id"] for t in json.loads(rev["plan_json"]).get("tasks", [])]
-        action, reason, problem = build_review(revision, task_ids, form)
+        appr = planmod.approved_revision(conn, plan_id)
+        ch = planmod.task_changes(json.loads(appr["plan_json"]) if appr else None, json.loads(rev["plan_json"]))
+        action, reason, problem = build_review(revision, ch["added"] + ch["changed"], form)
         if action is None:
             return False, problem or "incomplete review"
         body = planmod.decision_body(plan_id, revision, action, reason, via="dashboard")

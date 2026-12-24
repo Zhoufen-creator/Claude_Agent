@@ -11,7 +11,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from .. import batch, db, status
+from .. import batch, brief, db, resume, status
 from .. import context as ctx
 from .. import plan as planmod
 from .. import platform as plat
@@ -48,8 +48,9 @@ def _budget_reason(conn: sqlite3.Connection, cfg: dict[str, Any], plan_id: str |
                                                       "token cap budget.plan_tokens_fallback applies")
     if b["stop"]:
         return (f"usage limit reached: {b['stop']}. Do not dispatch more subagents: finish running tasks, write the "
-                "summary and ask the owner with ask_owner(kind=usage_limit). If the owner answers to continue, "
-                "dispatches are allowed again until that window resets.")
+                "summary and ask the owner in the terminal whether to continue. The owner lifts the limit with the button "
+                "on the dashboard Board (or `harness usage allow` in another terminal); dispatches are then allowed "
+                "again until that window resets.")
     return None
 
 
@@ -74,11 +75,16 @@ def respond(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload: 
         return None  # owner turned off prompt rewriting: auto mode refuses an `updatedInput` changed after approval
     prompt = ti.get("prompt") or ""
     try:
-        task_id, _role = parse_header(prompt)
+        task_id, role = parse_header(prompt)
         pid = planmod.current_plan_id(conn)
         t = status.task(conn, pid, task_id) if pid and task_id else None
         card = json.loads(t["card_json"]) if t else {}
-        ti["prompt"] = ctx.insert(prompt, ctx.section(root, cfg, card.get("context")))
+        if t and pid and role and brief.CARD_HEADING.lower() not in prompt.lower():
+            # a header-only prompt: give it the whole brief, and drop the line that says to fetch it
+            kept = "\n".join(line for line in prompt.splitlines() if brief.TOOL not in line).rstrip()
+            ti["prompt"] = kept + "\n\n" + brief.text(conn, root, cfg, pid, t, role)
+        else:
+            ti["prompt"] = ctx.insert(prompt, ctx.section(root, cfg, card.get("context")))
     except Exception as e:  # noqa: BLE001 — the dispatch is already recorded as allowed; send it without context
         db.add_alert(conn, "warn", "context_failed", f"Context section not added: {type(e).__name__}: {e}")
         return None
@@ -101,6 +107,8 @@ def evaluate(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload:
         return deny("nested dispatch is not allowed: only the orchestrator (main session) dispatches subagents. "
                     "Finish your own task and report back instead.")
 
+    # an earlier dispatch refused after this guard allowed it left a run that will never start: undo it first
+    resume.release_unstarted(conn)
     pid = planmod.current_plan_id(conn)
     free = cfg["agents"]["free"]
 
@@ -149,6 +157,10 @@ def evaluate(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], payload:
     st = t["effective_status"]
     ok_status = ("ready", "routed") if role == "work" else ("awaiting_decision",)
     if st not in ok_status:
+        if resume.has_unstarted(conn, task_id, role):
+            return deny(f"{task_id} is {st}, but its earlier {role} dispatch has not started a subagent. If Claude Code "
+                        f"refused that Agent call, call route_task({task_id!r}, {role!r}) again: it releases a dispatch "
+                        "that never started. Then dispatch with the new decision.")
         return deny(f"{task_id} is {st}; a {role} dispatch needs status {' or '.join(ok_status)}.")
 
     # 5. dependencies

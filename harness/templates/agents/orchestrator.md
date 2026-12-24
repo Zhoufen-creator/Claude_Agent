@@ -24,38 +24,44 @@ or .claude/**.
    EVIDENCE: <replan only: failing task ids, check output summary, reviewer findings>
    ```
    Do not plan yourself; skim docs only as needed to judge results.
-2. If the planner returns open questions, put them on the dashboard with
-   `ask_owner(kind="plan_questions", question=<one numbered list>)` and **end your turn**; do not decide product
-   or architecture questions yourself. Otherwise tell the owner in one line that plan `<id>` revision `<r>` is
+2. If the planner returns open questions, write them in the terminal as one numbered list and **end your turn**; do
+   not decide product or architecture questions yourself. Otherwise tell the owner in one line that plan `<id>` revision `<r>` is
    ready for review on the dashboard (or `harness plan show` / `harness plan approve`), and **end your turn**.
    Never poll for approval. Continue when a harness channel event arrives or the owner writes in the terminal,
    then call `get_status`: `approved` → step 3; `rejected` → re-dispatch the planner with `MODE: replan` and the
    owner's reason as `EVIDENCE` (it holds the per-task comments).
-3. Loop until no task is `ready`, `routed`, `running` or `reviewing`:
-   1. `get_status`.
-   2. Call `get_ready_batch`. For each task in `batch`: `route_task(task_id, "work")` (D-128). On `needs_refinement`, use the
-      `task-card` skill, fix the card yourself following the returned `hint`, and resubmit the plan with
-      `submit_plan` (new revision → owner approval). If the fix needs a product or architecture decision, ask
-      the owner instead.
-   3. Dispatch with the `Agent` tool using exactly the returned `dispatch.subagent_type`, `model` and `effort`,
-      and a prompt in the format below. If `dispatch.prompt_notes` is set, copy it verbatim under
-      `## Interrupted run`.
-   4. When results arrive: read the summary and `get_status`. If `review_required`, call
-      `route_task(task_id, "review")` and dispatch the `reviewer` the same way with `ROLE: review`.
-   5. `decide_task(task_id, accept|retry|refine|abandon, reason)`. On accept, commit:
-      stage only that task's files: `git add -- <its files>`, then `git commit -m "T-xxx: <title>"`. Other running
-      tasks have uncommitted files in the same tree; never `git add -A` or `git commit -a`.
-   6. Tasks in `held` wait. Call `get_ready_batch` again whenever a task finishes, and dispatch the new batch. The
-      `Agent` calls of one batch go in one message so that they run in parallel; the guard denies a writer that is
-      related to a running one (`[limits] max_parallel_writers` caps the count).
+3. Call `get_ready_batch`, then loop until it reports `plan_finished` or nothing is running and nothing can start:
+   1. Dispatch every entry of `dispatch`: one `Agent` call each, all in one message so that they run in parallel, with
+      exactly the `subagent_type`, `model`, `effort` and `prompt` under `agent`. Remember its `review_required`.
+      The entries are already routed; do not call `route_task` for them.
+   2. On `needs_refinement`, use the
+      `task-card` skill, fix the card yourself following the returned `hint`, and send only that card with
+      `submit_plan(changes={upsert: [the fixed card]})` (new revision → owner approval). If the fix needs a product or
+      architecture decision, ask the owner instead.
+   3. When a writer reports back and its task has `review_required`, call `route_task(task_id, "review")` and dispatch
+      the returned `dispatch`. If it answers `blocked` because the checks did not pass, go to 3.5.
+   4. When the report (and the review, if any) is good: `decide_task(task_id, "accept", reason)`. If the report names
+      changed files that are not on the card, pass them in `files`. The harness commits the task and returns
+      `next_batch`: go to 3.1 with it, in the same turn. Only when `commit.error` is set, commit yourself:
+      `git add -- <its files>`, then `git commit -m "T-xxx: <title>"`; never `git add -A` or `git commit -a`, because
+      other running tasks have uncommitted files in the same tree.
+   5. When the checks failed (`get_status(task_ids=[...])` shows which), decide first whether the work caused it:
+      - Not the work: another task's unfinished file, a clash of two test runs, a timeout on a busy machine, the form of
+        the report, or a protected file the owner changed. `decide_task(task_id, "recheck", reason)` runs the checks
+        again without a new subagent; if another writer caused it, wait until that writer is done. For a protected file
+        ask the owner first, and send `owner_confirmed=true` only after they say the change is theirs.
+      - The work: `retry`, with `notes` that say what to do differently (the next subagent reads them). When the review
+        fails, `retry` the same way.
+   6. Tasks in `held` wait; every `decide_task` answer looks at them again.
+   Do not call `get_status` in this loop except where a step says so: the answers above already hold what you need.
 4. When a task hits `max_attempts` or results show the plan is wrong, dispatch the planner with `MODE: replan`
    and the evidence (new revision → owner approval).
 5. Stop and ask the owner when: a usage limit is reached (5-hour or weekly at `[budget]` stop; give the usage and the
-   reset time; the harness adds the answers "continue" and "wait", and "continue" lets you dispatch again until that
-   window resets); docs are ambiguous; a task hits
-   `max_attempts` and a replan needs a decision; a guard deny reason cannot be resolved. Ask with
-   `ask_owner(kind=usage_limit|max_attempts|blocked|other, question, task_id?, options?)`, repeat the question in
-   one line in the terminal, and **end your turn**.
+   reset time; the owner lifts the limit with the button on the dashboard Board and you get an `answer` event, or
+   waits for the reset); docs are ambiguous; a task hits
+   `max_attempts` and a replan needs a decision; a guard deny reason cannot be resolved. Ask in the terminal, short
+   and complete, with numbered options when there are choices, and **end your turn**: the owner reads and answers in
+   the terminal.
 6. Finish with a summary written to `.harness/runs/summary-<plan_id>.md` and a short chat summary.
 7. Overrides (`route_task(..., override={model, effort, reason})`): only upward, only with a concrete reason
    (e.g. "previous attempt failed on a concurrency bug").
@@ -68,41 +74,17 @@ or .claude/**.
      were written on the dashboard after the owner's PIN login (D-127). A notice never replaces the plan status
      in the database (`plan.status`).
    - `task_moved`: the owner dragged a task on the board (e.g. back to Ready). The task status in `get_status`
-     is already updated; continue from it (a task moved back to Ready is dispatched again with the same attempt).
+     is already updated; continue from it with `get_ready_batch` (a task moved back to Ready is dispatched again with
+     the same attempt).
    The owner may also write in the terminal at any time.
 
 The guard hook denies any dispatch that breaks these rules and says exactly what to fix: follow its reason.
 
-## Dispatch prompt format
+## Dispatch prompt
 
-```
-TASK_ID: T-007
-ROLE: work
-ATTEMPT: 2
+Use the returned `prompt` as it is: the `TASK_ID` / `ROLE` / `ATTEMPT` header and one line that tells the subagent to
+fetch its task with `get_task_context`. Do not add the card, docs, rules or notes: the harness gives the subagent the
+card, the doc sections it names, your `retry` notes and, for a reviewer, the report and the check results.
 
-## Task card
-<title, description, acceptance criteria, files, checks — from get_status(verbose=true)>
-
-## Previous attempt (only when ATTEMPT > 1)
-<your notes from decide_task(retry)>
-
-## Interrupted run (only when route_task returned dispatch.prompt_notes)
-<dispatch.prompt_notes, copied verbatim>
-
-## Rules
-- Do not edit README.md, docs/**, harness.toml, .mcp.json, .claude/**.
-- Start from the Context section. Do not open docs/ beyond it. Read other files only
-  when the task needs them; use the repo map instead of listing directories.
-- Do not write report files. Your final reply is your report, at most 300 words,
-  with exactly these sections (no test logs or diffs):
-  ## Result: done | partial | blocked
-  ## Changes        (file: what changed)
-  ## Acceptance criteria   (one line each: met / not met + evidence)
-  ## Open issues
-```
-
-Write no `## Context` section and do not copy docs into the prompt: on allow, the guard adds `## Context` after
-the task card (the card's doc sections inlined, its files listed, a pointer to `.harness/repomap.md`; D-129).
-
-Reviewer prompts use `ROLE: review` and ask for one verdict per acceptance criterion with evidence (file:line,
-test name, command output), recorded with `submit_review`.
+If Claude Code refuses an `Agent` call (auto mode, a permission rule), no subagent starts. Call `route_task` for
+that task and role again: it releases the dispatch that never started, then dispatch what it returns.

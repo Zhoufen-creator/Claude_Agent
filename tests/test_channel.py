@@ -427,10 +427,15 @@ def test_up_command_sets_channel_env_for_that_process_only(cfg) -> None:  # type
     args, env = launcher.claude_command("claude.exe", cfg, {"PATH": "x"})
     assert args == ["claude.exe", "--agent", "orchestrator", "--dangerously-load-development-channels",
                     "server:harness"]
-    assert env == {"PATH": "x", "HARNESS_CHANNEL": "1"}
+    limits = {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "150000", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}  # [session]
+    assert env == {"PATH": "x", "HARNESS_CHANNEL": "1", **limits}
     assert dict(os.environ) == before and os.environ.get("HARNESS_CHANNEL") is None
     off = {**cfg, "channel": {**cfg["channel"], "enabled": False}}
-    assert launcher.claude_command("claude.exe", off) == (["claude.exe", "--agent", "orchestrator"], None)
+    assert launcher.claude_command("claude.exe", off, {}) == (["claude.exe", "--agent", "orchestrator"], limits)
+    mine = {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "300000", "ENABLE_CLAUDEAI_MCP_SERVERS": "true"}
+    assert launcher.claude_command("claude.exe", off, mine)[1] == mine  # set in the shell by the owner: kept
+    plain = {**off, "session": {"auto_compact_window": 0, "claudeai_connectors": True}}
+    assert launcher.claude_command("claude.exe", plain, {"PATH": "x"})[1] == {"PATH": "x"}
 
 
 def _settings(project: Path) -> dict[str, Any]:
@@ -468,7 +473,8 @@ def test_doctor_run_includes_check_14(project) -> None:  # type: ignore[no-untyp
 
 def test_channel_config_defaults_and_validation(cfg) -> None:  # type: ignore[no-untyped-def]
     d = config.defaults()["channel"]
-    assert d == {"enabled": True, "poll_ms": 1000, "ack_timeout_s": 120, "max_message_chars": 4000}
+    assert d == {"enabled": True, "poll_ms": 1000, "ack_timeout_s": 120, "max_message_chars": 4000,
+                 "ask_owner_tool": False}
     assert config.validate(config.defaults()) == []
     for key, bad in (("poll_ms", 0), ("ack_timeout_s", -1), ("max_message_chars", "4000"), ("enabled", "yes")):
         c = config.defaults()
@@ -495,8 +501,8 @@ def test_submit_plan_next_text(project, cfg, conn) -> None:  # type: ignore[no-u
 def test_templates_follow_protocol() -> None:
     orch = config.template_text("agents/orchestrator.md")
     assert "owner_messages" in orch  # step 0
-    assert 'ask_owner(kind="plan_questions"' in orch and "Never poll for approval" in orch  # step 2
-    assert "ask_owner(kind=usage_limit|max_attempts|blocked|other" in orch  # step 5
+    assert "write them in the terminal as one numbered list" in orch and "Never poll for approval" in orch  # step 2
+    assert "Ask in the terminal" in orch and "ask_owner" not in orch  # step 5: no MCP call for a question
     assert '<channel source="harness"' in orch and "ack: [message_id]" in orch  # step 8
     assert orch.count("end your turn") >= 3
     planner = config.template_text("agents/planner.md")

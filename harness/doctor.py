@@ -11,9 +11,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import config, db
+from . import brief, config, db
 from . import platform as plat
 from .compat import MIN_CLAUDE_CODE_VERSION, MIN_CLAUDE_CODE_VERSION_CHANNEL
+from .platform import user_env_value
 
 KNOWN_FRONTMATTER = {"name", "description", "tools", "disallowedTools", "model", "effort", "maxTurns", "skills",
                      "permissionMode", "color", "mcpServers", "hooks", "memory", "background", "isolation"}
@@ -210,6 +211,10 @@ def run(root: Path, offline: bool = False) -> Report:
         if name in WORKERS and fm.get("model"):
             probs.append(f"{name}.md sets model (routing passes it per invocation)")
     probs += check_skill(root)
+    cannot = [n for n in WORKERS if (ad / f"{n}.md").exists() and not brief.can_fetch(root, n)]
+    if cannot:
+        r.add("WARN", "agents", f"{', '.join(n + '.md' for n in cannot)}: no {brief.TOOL} in tools, so every dispatch "
+                                "carries the whole task card; run `harness init --force` to update the agents")
     r.add("FAIL" if probs else "OK", "agents", "; ".join(probs) if probs else
           f"5 agent definitions valid; {SKILL} skill installed and preloaded by the planner")
 
@@ -299,34 +304,26 @@ def check_summary(r: Report, cfg: dict[str, Any], models: Callable[[dict[str, An
         return
     from .dashboard import summary
 
+    if s.get("provider") in summary.SERVICES:
+        g, name = s[s["provider"]], summary.SERVICES[s["provider"]]
+        if summary.online_key(cfg, s["provider"]):
+            r.add("OK", "card summaries", f"{name} {g['model']} ({g['api_key_env']} is set; not called here, to save quota); "
+                                          f"{s['model']} in Ollama takes over when {name} cannot answer")
+            return
+        no_key = f" ({g['api_key_env']} is not set, so {name} is not used: setx {g['api_key_env']} <key>)"
+    else:
+        no_key = ""
     names = (models or summary.ollama_models)(cfg)
     fix = ("start Ollama, or fix `summary.model` with the name from `ollama list`; the dashboard shows English "
            "cards meanwhile")
     if names is None:
-        r.add("WARN", "card summaries", f"Ollama does not answer at {s['endpoint']}: {fix}")
+        r.add("WARN", "card summaries", f"Ollama does not answer at {s['endpoint']}: {fix}{no_key}")
     elif not summary.model_present(s["model"], names):
         r.add("WARN", "card summaries", f"model {s['model']!r} is not in Ollama ({', '.join(names) or 'no models'}): "
-                                        f"{fix}")
+                                        f"{fix}{no_key}")
     else:
-        r.add("OK", "card summaries", f"Ollama answers at {s['endpoint']} with {s['model']}")
+        r.add("OK", "card summaries", f"Ollama answers at {s['endpoint']} with {s['model']}{no_key}")
 
-
-def user_env_value(name: str) -> str | None:
-    """A variable from the persistent user/system environment (Windows registry), else from this process."""
-    if sys.platform == "win32":
-        import winreg
-
-        for hive, key in ((winreg.HKEY_CURRENT_USER, "Environment"),
-                          (winreg.HKEY_LOCAL_MACHINE,
-                           r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
-            try:
-                with winreg.OpenKey(hive, key) as k:
-                    value, _ = winreg.QueryValueEx(k, name)
-                    return str(value)
-            except OSError:
-                continue
-        return None
-    return os.environ.get(name)
 
 
 SERVER = "harness"  # the name of the harness server in .mcp.json

@@ -8,6 +8,7 @@ output. Fail open (the caller catches every error).
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .. import checks
@@ -15,6 +16,11 @@ from .. import checks
 SHELL_TOOLS = ("Bash", "PowerShell")
 TRIM_PREFIX = "harness trim"
 REASON = "harness trim-check: allowlisted check command, output trimmed (D-129, D-130)"
+
+
+# The card's own checks, already allowlisted and approved with the plan; the stop hook runs the same ones unasked.
+CHECK_COMMAND = re.compile(r"harness check T-\d+")
+CHECK_REASON = "harness trim-check: runs only the task card's allowlisted checks"
 
 
 def rewrite(command: str, lines: int) -> str:
@@ -34,6 +40,9 @@ def evaluate(cfg: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any] | N
     command = command.strip()
     if not command or "\n" in command or "\r" in command or checks.has_shell_ops(command):
         return None
+    if CHECK_COMMAND.fullmatch(command):
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+                                       "permissionDecisionReason": CHECK_REASON}}
     if not checks.is_allowed(command, cfg["checks"]["allowlist"]):
         return None
     updated = dict(ti)

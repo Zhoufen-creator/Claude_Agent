@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   var H = window.HARNESS || {};
-  var SEEN_KEY = "harness.seenAlert:" + H.base;
+  var SEEN_KEY = "harness.seenAlert:" + H.base, TERM_KEY = "harness.seenTerminal:" + H.base;
 
   /* ---------- toast */
   var toastTimer = null;
@@ -15,6 +15,59 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.hidden = true; }, 6000);
   }
+
+  /* ---------- polling without jumps
+     Every poll used to replace #live, which reset scrolled board columns and lists. A response that matches what
+     is shown (apart from the "Updated hh:mm:ss" line) now only updates that line; a real change restores the
+     scroll positions after the swap. */
+  var UPDATED_RE = /<div class="updated">[^<]*<\/div>/;
+  var lastHtml = null, saved = null;
+  function scrollers(root) {
+    var out = [];
+    root.querySelectorAll("*").forEach(function (el) {
+      if (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth) out.push(el);
+    });
+    return out;
+  }
+  function scrollKey(el, root) {  // the same element across swaps: tag, class, column and position among equals
+    var cls = el.getAttribute("class") || "", col = el.closest("[data-col]"), n = 0, found = -1;
+    root.querySelectorAll(el.tagName).forEach(function (x) {
+      if ((x.getAttribute("class") || "") !== cls) return;
+      if (x === el) found = n;
+      n++;
+    });
+    return el.tagName + "|" + cls + "|" + (col ? col.getAttribute("data-col") : "") + "|" + found;
+  }
+  document.body.addEventListener("htmx:beforeSwap", function (e) {
+    var live = e.detail && e.detail.target;
+    if (!live || live.id !== "live" || !e.detail.xhr || e.detail.xhr.status !== 200) return;
+    var html = e.detail.serverResponse || "";
+    var bare = html.replace(UPDATED_RE, "");
+    if (lastHtml !== null && bare === lastHtml) {
+      e.detail.shouldSwap = false;
+      var m = html.match(UPDATED_RE), cur = live.querySelector(".updated");
+      if (m && cur) cur.outerHTML = m[0];
+      return;
+    }
+    lastHtml = bare;
+    saved = {x: window.scrollX, y: window.scrollY, els: {}};
+    scrollers(live).forEach(function (el) {
+      if (el.scrollTop || el.scrollLeft) saved.els[scrollKey(el, live)] = [el.scrollTop, el.scrollLeft];
+    });
+    saved.open = Array.prototype.map.call(live.querySelectorAll("details[open]"), function (d) { return scrollKey(d, live); });
+  });
+  document.body.addEventListener("htmx:afterSwap", function (e) {
+    var live = e.detail && e.detail.target;
+    if (!live || live.id !== "live" || !saved) return;
+    var s = saved;
+    saved = null;
+    live.querySelectorAll("details").forEach(function (d) { if (s.open.indexOf(scrollKey(d, live)) >= 0) d.open = true; });
+    scrollers(live).forEach(function (el) {
+      var v = s.els[scrollKey(el, live)];
+      if (v) { el.scrollTop = v[0]; el.scrollLeft = v[1]; }
+    });
+    if (window.scrollX !== s.x || window.scrollY !== s.y) window.scrollTo(s.x, s.y);
+  });
 
   /* ---------- all projects: card options menu (rename, edit, delete) */
   function openMenu() { return document.querySelector(".proj-menu-btn[aria-expanded='true']"); }
@@ -31,7 +84,7 @@
   });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeMenus(); });
 
-  function postJSON(url, body) {
+  function postJSON(url, body, onRefused) {
     return fetch(url, {
       method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
     }).then(function (r) {
@@ -41,10 +94,13 @@
         if (window.confirm(res.body.message + " Open the login page?")) window.location.href = res.body.login;
         return null;
       }
-      toast(res.body.message, res.body.ok ? "ok" : "err");
+      if (!res.body.ok && onRefused) onRefused(res.body.message);
+      else toast(res.body.message, res.body.ok ? "ok" : "err");
       return res.body.ok ? res.body : null;
     }).catch(function () { toast("Could not reach the dashboard server", "err"); return null; });
   }
+
+  H.postJSON = postJSON;  // the settings page saves with it
 
   document.addEventListener("click", function (e) {
     var t = e.target.closest ? e.target : null;
@@ -94,6 +150,84 @@
 
   if (!H.base) return;  // the rest is for project pages
 
+  /* ---------- owner summaries, one at a time
+     The server answers summaries one by one (one model request at a time). Asking for all of them at once
+     would hold every browser connection to the dashboard (about 6) until they finish, so a review's Send and
+     the badge polls would wait minutes behind them. Here at most one summary request is open, and
+     stopSummaries() ends it at once (the review form calls it on Send). */
+  var sumQueue = Array.prototype.slice.call(document.querySelectorAll("[data-summary-src]"));
+  var sumCtl = null, sumStopped = false;
+  function loadSummary(el, signal) {
+    return fetch(el.getAttribute("data-summary-src"), {credentials: "same-origin", signal: signal})
+      .then(function (r) { return r.ok ? r.text() : null; })
+      .then(function (html) {
+        if (html && el.isConnected) {
+          var box = document.createElement("div");
+          box.innerHTML = html;
+          var fresh = box.firstElementChild;
+          if (fresh) {
+            var wasOpen = el.querySelector("details[open]");  // keep "Chi tiết" open if the owner opened it
+            el.replaceWith(fresh);
+            if (wasOpen && fresh.querySelector("details")) fresh.querySelector("details").open = true;
+            fresh.dispatchEvent(new Event("harness:summary", {bubbles: true}));  // the review card shows its main line
+          }
+        }
+      })
+      .catch(function () { /* stopped, or the server is busy: the card text is still under Chi tiết */ });
+  }
+  function nextSummary() {
+    if (sumStopped) return;
+    var el = sumQueue.shift();
+    if (!el) return;
+    sumCtl = window.AbortController ? new AbortController() : null;
+    loadSummary(el, sumCtl ? sumCtl.signal : undefined).then(function () { sumCtl = null; nextSummary(); });
+  }
+  H.stopSummaries = function () {
+    sumStopped = true;
+    if (sumCtl) sumCtl.abort();
+  };
+  window.addEventListener("beforeunload", H.stopSummaries);
+  nextSummary();
+
+  /* ---------- quick view: a task opens over the page; Ctrl/middle click still opens its own page */
+  var peek = document.getElementById("peek"), peekCtl = null;
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest("[data-peek]");
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    fetch(H.base + "/p/peek/" + encodeURIComponent(a.dataset.peek), {credentials: "same-origin"})
+      .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.text(); })
+      .then(function (html) {
+        peek.innerHTML = html;
+        if (!peek.open) peek.showModal();
+        var sum = peek.querySelector("[data-summary-src]");
+        peekCtl = window.AbortController ? new AbortController() : null;
+        if (sum) loadSummary(sum, peekCtl ? peekCtl.signal : undefined);
+      })
+      .catch(function () { window.location.href = a.href; });
+  });
+  peek.addEventListener("click", function (e) { if (e.target === peek || e.target.closest("[data-close]")) peek.close(); });
+  peek.addEventListener("close", function () { if (peekCtl) peekCtl.abort(); peek.innerHTML = ""; });
+
+  /* ---------- activity filter (on <body>, so polling does not reset it) */
+  document.body.dataset.show = "all";
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-filter]");
+    if (b) document.body.dataset.show = b.dataset.filter;
+  });
+
+  /* ---------- go on past a usage limit */
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest && e.target.closest("[data-allow-usage]");
+    if (!btn) return;
+    btn.disabled = true;
+    postJSON(H.base + "/usage/allow", {}).then(function (ok) {
+      btn.disabled = false;
+      var live = document.getElementById("live");
+      if (ok && live && window.htmx) window.htmx.trigger(live, "refresh");
+    });
+  });
+
   /* ---------- navigation badges */
   function setBadge(key, n, soft) {
     var b = document.querySelector('[data-badge="' + key + '"]');
@@ -107,6 +241,29 @@
     }
   }
   var baseTitle = document.title;
+  /* The Inbox and Approval pages carry forms, so they are not polled: when what they show changes (a new or
+     answered question, a new plan revision), reload them, unless the owner is typing or ticking; then say so. */
+  var watch = H.page === "inbox" ? "inbox_ids" : (H.page === "approval" ? "proposal" : null);
+  var watched;  // undefined until the first badge answer
+  function busyForm() {
+    var main = document.querySelector("main");
+    if (!main) return false;
+    if (main.querySelector("dialog[open]")) return true;  // reading a task card
+    var a = document.activeElement;
+    if (a && main.contains(a) && /^(TEXTAREA|INPUT|SELECT)$/.test(a.tagName) && a.type !== "hidden") return true;
+    return Array.prototype.some.call(main.querySelectorAll("textarea"), function (t) { return t.value.trim(); }) ||
+      Array.prototype.some.call(main.querySelectorAll("input[type=checkbox]"), function (c) { return c.checked; });
+  }
+  function onWatched(d) {
+    if (!watch) return;
+    var v = JSON.stringify(d[watch] === undefined ? null : d[watch]);
+    if (watched === undefined) { watched = v; return; }
+    if (v === watched) return;
+    if (!busyForm()) { window.location.reload(); return; }
+    watched = v;
+    toast(watch === "inbox_ids" ? "The questions changed: reload the page to see them (your typed answer is kept until you do)."
+                                : "The plan changed: reload the page to review the new revision.", "err");
+  }
   function refreshBadges() {
     fetch(H.base + "/p/badges", {credentials: "same-origin"})
       .then(function (r) { return r.ok ? r.json() : null; })
@@ -120,15 +277,24 @@
           seen = newest;
         }
         var fresh = ids.filter(function (i) { return i > seen; }).length;
-        setBadge("overview", d.overview || 0);
+        setBadge("overview", (d.overview || 0) + (d.inbox || 0));  // an open question shows as a callout on the board
         setBadge("approval", d.approval || 0);
-        setBadge("inbox", d.inbox || 0);
         setBadge("activity", fresh, true);
+        // the orchestrator's turn ended or a prompt is open: a dot until the owner has looked at the terminal
+        var waiting = d.terminal_id || 0;
+        if (H.page === "terminal") localStorage.setItem(TERM_KEY, String(waiting));
+        setBadge("terminal", waiting > parseInt(localStorage.getItem(TERM_KEY) || "0", 10) ? 1 : 0, true);
         var urgent = (d.approval || 0) + (d.inbox || 0);
         document.title = (urgent ? "(" + urgent + ") " : "") + baseTitle;
+        onWatched(d);
       })
       .catch(function () { /* the server may be restarting */ });
   }
+  // a hidden page is not polled (only the badges are, for the count in its title): catch up when it is shown again
+  document.addEventListener("visibilitychange", function () {
+    var live = document.getElementById("live");
+    if (!document.hidden && live && live.hasAttribute("hx-get") && window.htmx && !dragging) window.htmx.trigger(live, "refresh");
+  });
   refreshBadges();
   setInterval(refreshBadges, Math.max(H.pollMs || 5000, 2000));
 

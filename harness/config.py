@@ -6,16 +6,23 @@ source of default values; a project's harness.toml is deep-merged over it.
 
 from __future__ import annotations
 
+import copy
 import os
 import tomllib
+from functools import lru_cache
 from importlib import resources
 from pathlib import Path
 from typing import Any
+
+from . import compat
 
 TIERS = ("haiku", "sonnet", "opus")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 CONFIG_NAME = "harness.toml"
 BROWSERS = ("edge", "default", "none")
+SUMMARY_PROVIDERS = ("gemini", "groq", "ollama")
+# online summary service -> the reasoning efforts it accepts
+REASONING_EFFORTS = {"gemini": ("minimal", "low", "medium", "high"), "groq": ("low", "medium", "high")}
 
 Config = dict[str, Any]
 
@@ -28,8 +35,18 @@ def template_text(name: str) -> str:
     return resources.files("harness").joinpath("templates", *name.split("/")).read_text(encoding="utf-8")
 
 
+@lru_cache(maxsize=32)
+def _parsed(text: str) -> Config:
+    return tomllib.loads(text)
+
+
+def _parse(text: str) -> Config:
+    """Parsing takes most of a dashboard request, and every request reads the same few files: parse each text once."""
+    return copy.deepcopy(_parsed(text))
+
+
 def defaults() -> Config:
-    return tomllib.loads(template_text(CONFIG_NAME))
+    return _parse(template_text(CONFIG_NAME))
 
 
 def _merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
@@ -62,7 +79,7 @@ def load(root: Path) -> Config:
     path = root / CONFIG_NAME
     if path.is_file():
         try:
-            user = tomllib.loads(path.read_text(encoding="utf-8"))
+            user = _parse(path.read_text(encoding="utf-8"))
         except tomllib.TOMLDecodeError as e:
             raise ConfigError(f"{path}: {e}") from e
         cfg = _merge(cfg, user)
@@ -112,6 +129,13 @@ def validate(cfg: Config) -> list[str]:
             p.append(f"budget.{k} must be a percentage 0-100")
     for key, value, minimum in (
         ("reports.max_words", cfg.get("reports", {}).get("max_words"), 1),
+        ("reports.hard_max_words", cfg.get("reports", {}).get("hard_max_words"), 1),
+        ("checks.reuse_max_age_s", cfg.get("checks", {}).get("reuse_max_age_s"), 0),
+        ("checks.lock_wait_s", cfg.get("checks", {}).get("lock_wait_s"), 0),
+        ("plan.shared_warn_tasks", cfg.get("plan", {}).get("shared_warn_tasks"), 1),
+        ("plan.advice_max_items", cfg.get("plan", {}).get("advice_max_items"), 1),
+        ("git.timeout_s", cfg.get("git", {}).get("timeout_s"), 1),
+        ("git.list_max", cfg.get("git", {}).get("list_max"), 0),
         ("jev.retries", cfg.get("jev", {}).get("retries"), 0),
         ("jev.min_text_chars", cfg.get("jev", {}).get("min_text_chars"), 1),
         ("recording.db_busy_timeout_ms", cfg.get("recording", {}).get("db_busy_timeout_ms"), 1),
@@ -132,6 +156,9 @@ def validate(cfg: Config) -> list[str]:
         ("dispatch.context_max_entries", cfg.get("dispatch", {}).get("context_max_entries"), 1),
         ("dispatch.context_max_chars", cfg.get("dispatch", {}).get("context_max_chars"), 1),
         ("dispatch.repomap_max_lines", cfg.get("dispatch", {}).get("repomap_max_lines"), 1),
+        ("terminal.scrollback_chars", cfg.get("terminal", {}).get("scrollback_chars"), 1),
+        ("terminal.max_cols", cfg.get("terminal", {}).get("max_cols"), 1),
+        ("terminal.max_rows", cfg.get("terminal", {}).get("max_rows"), 1),
     ):
         if not _is_int(value) or value < minimum:
             p.append(f"{key} must be an integer >= {minimum}")
@@ -143,10 +170,33 @@ def validate(cfg: Config) -> list[str]:
     pr = cfg.get("jev", {}).get("pair_related_min")
     if not isinstance(pr, (int, float)) or isinstance(pr, bool) or not 0 <= pr <= 1:
         p.append("jev.pair_related_min must be a number from 0 to 1")
+    share = pl.get("chain_warn_share")
+    if not isinstance(share, (int, float)) or isinstance(share, bool) or not 0 <= share <= 1:
+        p.append("plan.chain_warn_share must be a number from 0 to 1")
+    poll = c.get("lock_poll_s")
+    if not isinstance(poll, (int, float)) or isinstance(poll, bool) or poll <= 0:
+        p.append("checks.lock_poll_s must be a number > 0")
+    ex = cfg.get("git", {}).get("exclude")
+    if not isinstance(ex, list) or not all(isinstance(x, str) for x in ex):
+        p.append("git.exclude must be a list of paths")
+    window = cfg.get("session", {}).get("auto_compact_window")
+    if not _is_int(window) or (window != 0 and window < compat.MIN_COMPACT_WINDOW):
+        p.append(f"session.auto_compact_window must be 0 or an integer >= {compat.MIN_COMPACT_WINDOW}")
     if not isinstance(cfg.get("dispatch", {}).get("inject_context", True), bool):
         p.append("dispatch.inject_context must be true or false")
-    if not isinstance(cfg.get("channel", {}).get("enabled"), bool):
-        p.append("channel.enabled must be true or false")
+    for key, on in (("session.claudeai_connectors", cfg.get("session", {}).get("claudeai_connectors")),
+                    ("git.commit_on_accept", cfg.get("git", {}).get("commit_on_accept")),
+                    ("channel.enabled", cfg.get("channel", {}).get("enabled")),
+                    ("channel.ask_owner_tool", cfg.get("channel", {}).get("ask_owner_tool")),
+                    ("terminal.enabled", cfg.get("terminal", {}).get("enabled"))):
+        if not isinstance(on, bool):
+            p.append(f"{key} must be true or false")
+    tm = cfg.get("terminal", {})
+    shell = tm.get("shell")
+    if not isinstance(shell, list) or not shell or not all(isinstance(x, str) and x.strip() for x in shell):
+        p.append("terminal.shell must be a list: the program, then its arguments")
+    if not isinstance(tm.get("start_command"), str) or not tm.get("start_command", "").strip():
+        p.append("terminal.start_command must be a non-empty string")
     if cfg.get("dashboard", {}).get("browser") not in BROWSERS:
         p.append(f"dashboard.browser must be one of {', '.join(BROWSERS)}")
     p += _validate_summary(cfg.get("summary", {}))
@@ -177,12 +227,16 @@ def is_loopback_url(url: Any) -> bool:
 
 def _validate_summary(s: dict[str, Any]) -> list[str]:
     p: list[str] = []
+    for name in REASONING_EFFORTS:
+        p += _validate_service(name, s.get(name, {}))
+    if s.get("provider") not in SUMMARY_PROVIDERS:
+        p.append(f"summary.provider must be one of {', '.join(SUMMARY_PROVIDERS)}")
     for key in ("enabled", "disable_thinking"):
         if not isinstance(s.get(key), bool):
             p.append(f"summary.{key} must be true or false")
     if not is_loopback_url(s.get("endpoint")):
         p.append("summary.endpoint must be an http URL on a loopback address (localhost, 127.0.0.1 or ::1): "
-                 "card text never leaves the owner's machine (D-128)")
+                 "it is the local model (D-128); an online service goes in [summary.gemini] or [summary.groq]")
     for key in ("model", "language"):
         if not isinstance(s.get(key), str) or not s.get(key, "").strip():
             p.append(f"summary.{key} must be a non-empty string")
@@ -190,4 +244,23 @@ def _validate_summary(s: dict[str, Any]) -> list[str]:
         t = s.get(key)
         if not isinstance(t, (int, float)) or isinstance(t, bool) or t <= 0:
             p.append(f"summary.{key} must be a number > 0")
+    return p
+
+
+def _validate_service(name: str, g: dict[str, Any]) -> list[str]:
+    p: list[str] = []
+    endpoint = g.get("endpoint")
+    if not isinstance(endpoint, str) or not (endpoint.startswith("https://") or is_loopback_url(endpoint)):
+        p.append(f"summary.{name}.endpoint must be an https URL: the API key and card text are sent to it")
+    for key in ("model", "api_key_env"):
+        if not isinstance(g.get(key), str) or not g.get(key, "").strip():
+            p.append(f"summary.{name}.{key} must be a non-empty string")
+    if g.get("reasoning_effort") not in REASONING_EFFORTS[name]:
+        p.append(f"summary.{name}.reasoning_effort must be one of {', '.join(REASONING_EFFORTS[name])}")
+    if not _is_int(g.get("max_output_tokens")) or g["max_output_tokens"] < 1:
+        p.append(f"summary.{name}.max_output_tokens must be an integer >= 1")
+    for key, minimum in (("timeout_s", 0.001), ("max_wait_s", 0)):
+        t = g.get(key)
+        if not isinstance(t, (int, float)) or isinstance(t, bool) or t < minimum:
+            p.append(f"summary.{name}.{key} must be a number {'> 0' if minimum else '>= 0'}")
     return p
