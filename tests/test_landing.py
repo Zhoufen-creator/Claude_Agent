@@ -180,7 +180,7 @@ def test_the_checks_of_tasks_that_landed_meanwhile_run(shop: Env, monkeypatch: p
          {"t_use.py": "import helper\n", "card": {"checks": [other, own]}})
     monkeypatch.setattr(landing.checks, "run_task_checks", spy)
     assert shop.accept("T-001")["merge"]["landed"]
-    assert ran == [[own, other]]  # each command once
+    assert ran[0] == [own, other]  # each command once; after it come the final checks of the finished plan
 
 
 @pytest.mark.parametrize("case", ["conflict", "rename", "owner_edit", "owner_new_file"])
