@@ -20,6 +20,9 @@ ENV_CLAUDEAI_CONNECTORS = "ENABLE_CLAUDEAI_MCP_SERVERS"
 # Timeout of the bind-worktree hook in templates/settings.json; `worktree.setup_timeout_s` must stay below it.
 BIND_HOOK_TIMEOUT_S = 660
 
+# `git merge-tree --write-tree` (the trial merge of the merge queue) came with this release.
+MIN_GIT_VERSION: tuple[int, int] = (2, 38)
+
 # How Claude Code makes a worktree when no hook does it for it (code.claude.com/docs/en/worktrees, read 2026-12-24). A
 # configured WorktreeCreate hook replaces that for the owner's own `claude --worktree` too, so ours does the same.
 DEFAULT_WORKTREE_DIR = ".claude/worktrees"

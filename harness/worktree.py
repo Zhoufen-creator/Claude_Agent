@@ -635,14 +635,14 @@ def tidy(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], within_s: fl
     todo = [Path(p) for p in _to_delete(conn) if p not in in_use]
     known = in_use | {r["worktree"] for r in old} | {p.as_posix() for p in todo}
     if not _waiting(conn):  # else a new folder may belong to a writer that has not asked for its task yet
-        todo += [w for w in _worktrees(root, cfg) if w.as_posix() not in known and _nothing_to_lose(conn, root, cfg, w)]
+        todo += [w for w in folders(root, cfg) if w.as_posix() not in known and _nothing_to_lose(conn, root, cfg, w)]
     for work in todo:
         if late():
             return
         remove(conn, root, cfg, work)
 
 
-def _worktrees(root: Path, cfg: dict[str, Any]) -> list[Path]:
+def folders(root: Path, cfg: dict[str, Any]) -> list[Path]:
     """Work folders of every git worktree under `worktree.dir`."""
     listing = names(git(root, cfg["git"]["timeout_s"], "worktree", "list", "--porcelain", "-z"))
     tops = [Path(x.removeprefix("worktree ")) for x in listing if x.startswith("worktree ")]

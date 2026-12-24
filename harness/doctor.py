@@ -13,13 +13,14 @@ from typing import Any
 
 from . import brief, config, db
 from . import platform as plat
-from .compat import MIN_CLAUDE_CODE_VERSION, MIN_CLAUDE_CODE_VERSION_CHANNEL
+from .compat import MIN_CLAUDE_CODE_VERSION, MIN_CLAUDE_CODE_VERSION_CHANNEL, MIN_GIT_VERSION
 from .platform import user_env_value
 
 KNOWN_FRONTMATTER = {"name", "description", "tools", "disallowedTools", "model", "effort", "maxTurns", "skills",
                      "permissionMode", "color", "mcpServers", "hooks", "memory", "background", "isolation"}
 WORKERS = ("implementer", "tester", "reviewer")
 AGENTS = ("orchestrator", "planner", "implementer", "tester", "reviewer")
+PLAN_END_RULES = tuple(f"{tool}(harness plan {verb} *)" for tool in ("Bash", "PowerShell") for verb in ("merge", "leave"))
 SKILL = "task-card"  # D-123: preloaded by the planner, invoked by the orchestrator
 SKILL_USERS = ("planner",)  # agents that must list it under `skills`
 
@@ -317,7 +318,66 @@ def run(root: Path, offline: bool = False) -> Report:
     check_channel(r, cfg, settings, version=v, disabled=mcp_disabled_sources(root))
     # 15. owner card summaries through Ollama (D-128)
     check_summary(r, cfg)
+    # 16. task worktrees and plan branches (D-143, D-144)
+    check_worktrees(r, root, cfg, settings)
     return r
+
+
+def check_worktrees(r: Report, root: Path, cfg: dict[str, Any], settings: dict[str, Any]) -> None:
+    """INTEGRATION §1.6 item 16."""
+    from . import gitops, worktree
+
+    if not worktree.active(cfg):
+        r.add("OK", "worktrees", "off (worktree.enabled = false): one writer at a time works in the project folder")
+        return
+    bad = [f"hook {name}" for ev, name, matcher in (("WorktreeCreate", "worktree-create", None),
+                                                    ("PreToolUse", "bind-worktree", brief.TOOL))
+           if not _has_hook(settings, ev, name, matcher)]
+    deny = set(settings.get("permissions", {}).get("deny", []))
+    bad += [f"deny {rule}" for rule in PLAN_END_RULES if rule not in deny]
+    if bad:
+        r.add("FAIL", "worktrees", f"missing in .claude/settings.json: {', '.join(bad)}; run `harness init --force`, then start "
+                                   "Claude Code again")
+    t, where = cfg["git"]["timeout_s"], plat.to_posix_rel(cfg["worktree"]["dir"])
+    try:
+        text = gitops.git(root, t, "--version")
+        m = re.search(r"(\d+)\.(\d+)", text)
+        if not m or tuple(int(x) for x in m.groups()) < MIN_GIT_VERSION:
+            r.add("FAIL", "worktrees", f"need git >= {'.'.join(map(str, MIN_GIT_VERSION))}, found {text.strip()}")
+            return
+        if gitops.run(root, t, "rev-parse", "--git-dir")[0] != 0:
+            r.add("WARN", "worktrees", "this folder is not a git repository yet: a plan can start only from a first commit")
+            return
+        if not gitops.ignored(root, t, [f"{where}/x"]):  # where it lies is checked with harness.toml
+            r.add("FAIL", "worktrees", f"worktree.dir ({where}) is not ignored by git: add `{where.split('/')[0]}/` to .gitignore")
+            return
+        left = _left_over(root, cfg)
+    except gitops.GitError as e:
+        r.add("FAIL", "worktrees", str(e))
+        return
+    if left:
+        r.add("WARN", "worktrees", f"these belong to no open plan: {', '.join(left)}. Remove what you do not need with "
+                                   "`git worktree remove <folder>` and `git branch -D <branch>`")
+    elif not bad:
+        r.add("OK", "worktrees", f"git {m.group(0)}; each writer works in its own folder under {where}")
+
+
+def _left_over(root: Path, cfg: dict[str, Any]) -> list[str]:
+    """Task branches of plans that are not open, and worktrees of no task of an open plan."""
+    from . import gitops, worktree
+
+    t = cfg["git"]["timeout_s"]
+    conn = db.connect(root, cfg)
+    try:
+        # a plan without a row has not started: it has no branches either
+        plans = {x["plan_id"] for x in db.rows(conn, "SELECT plan_id FROM plan_branches WHERE closed_at IS NULL")}
+        known = {Path(x["worktree"]) for x in db.rows(
+            conn, "SELECT plan_id, worktree FROM task_branches WHERE worktree IS NOT NULL") if x["plan_id"] in plans}
+    finally:
+        conn.close()
+    branches = gitops.git(root, t, "for-each-ref", "--format=%(refname:short)", "refs/heads/task/").split()
+    out = [b for b in branches if b.split("/")[1] not in plans]
+    return out + [w.as_posix() for w in worktree.folders(root, cfg) if w not in known]
 
 
 def check_summary(r: Report, cfg: dict[str, Any], models: Callable[[dict[str, Any]], list[str] | None] | None = None
