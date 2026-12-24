@@ -264,10 +264,31 @@ def test_doctor_on_initialised_repo(project: Path) -> None:
     by = {name: (lv, msg) for lv, name, msg in rep.items}
     assert by["settings"][0] == "OK", by["settings"]
     assert by["agents"][0] == "OK", by["agents"]
+    assert by["harness files"][0] == "OK", by["harness files"]
     assert by["mcp"][0] == "OK"
     assert by["model pins"][0] == "OK"
     assert by["jev"] == ("WARN", "TYPESAFE_API_KEY is not set: fallback routing; tasks do not reach Haiku")  # D-142
     assert by["state"][0] == "OK", by["state"]
+
+
+def test_doctor_warns_about_files_older_than_the_template(project: Path) -> None:
+    """D-142: an agent, the skill and the settings file; silent again right after `harness init --force`."""
+    assert doctor.outdated_files(project) == []
+    c = project / ".claude"
+    settings = json.loads((c / "settings.json").read_text(encoding="utf-8"))
+    (c / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    assert doctor.outdated_files(project) == []  # the same settings in another layout
+    settings["env"]["ANTHROPIC_DEFAULT_OPUS_MODEL"] = "claude-opus-5-5"
+    (c / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    for p in (c / "agents" / "orchestrator.md", c / "skills" / "task-card" / "SKILL.md"):
+        p.write_text(p.read_text(encoding="utf-8") + "\nan older line\n", encoding="utf-8")
+    level, msg = next((lv, m) for lv, name, m in doctor.run(project, offline=True).items if name == "harness files")
+    assert level == "WARN" and "harness init --force" in msg
+    for name in (".claude/settings.json", ".claude/agents/orchestrator.md", ".claude/skills/task-card/SKILL.md"):
+        assert name in msg
+    assert "planner.md" not in msg
+    cli.init_project(project, force=True)
+    assert doctor.outdated_files(project) == []
 
 
 def test_doctor_with_jev_off(project: Path) -> None:

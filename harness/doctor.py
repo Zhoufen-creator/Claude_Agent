@@ -95,6 +95,30 @@ def check_skill(root: Path) -> list[str]:
     return probs
 
 
+def outdated_files(root: Path) -> list[str]:
+    """Installed agent, skill and settings files that differ from the current template (INTEGRATION §1.6 item 4, D-142).
+    JSON is compared by content, so a file another tool only reformatted is not outdated. Missing files are not listed:
+    other checks FAIL on them."""
+    from .cli import INIT_FILES
+
+    out = []
+    for dest, tpl in INIT_FILES.items():
+        p = root / dest
+        if not dest.startswith(".claude/") or not p.exists():
+            continue
+        have, want = p.read_text(encoding="utf-8"), config.template_text(tpl)
+        if dest.endswith(".json"):
+            try:
+                same = json.loads(have) == json.loads(want)
+            except json.JSONDecodeError:
+                continue  # reported by the settings check
+        else:
+            same = have == want
+        if not same:
+            out.append(dest)
+    return out
+
+
 def _hook_cmds(settings: dict[str, Any], event: str) -> list[dict[str, Any]]:
     out = []
     for group in settings.get("hooks", {}).get(event, []) or []:
@@ -217,6 +241,11 @@ def run(root: Path, offline: bool = False) -> Report:
                                 "carries the whole task card; run `harness init --force` to update the agents")
     r.add("FAIL" if probs else "OK", "agents", "; ".join(probs) if probs else
           f"5 agent definitions valid; {SKILL} skill installed and preloaded by the planner")
+
+    old = outdated_files(root)
+    r.add("WARN" if old else "OK", "harness files", f"{', '.join(old)}: not the current template; run `harness init --force` "
+          "(old copies are kept as *.bak: put your own additions back from there)" if old else
+          "agents, skill and settings match the current templates")
 
     # 5. MCP
     mp = root / ".mcp.json"
