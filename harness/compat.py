@@ -17,6 +17,16 @@ ENV_COMPACT_WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 MIN_COMPACT_WINDOW = 100_000
 ENV_CLAUDEAI_CONNECTORS = "ENABLE_CLAUDEAI_MCP_SERVERS"
 
+# Timeout of the bind-worktree hook in templates/settings.json; `worktree.setup_timeout_s` must stay below it.
+BIND_HOOK_TIMEOUT_S = 660
+
+# How Claude Code makes a worktree when no hook does it for it (code.claude.com/docs/en/worktrees, read 2026-12-24). A
+# configured WorktreeCreate hook replaces that for the owner's own `claude --worktree` too, so ours does the same.
+DEFAULT_WORKTREE_DIR = ".claude/worktrees"
+DEFAULT_WORKTREE_FETCH_AGE_S = 86_400  # the remote's default branch is fetched when the last fetch is older
+DEFAULT_WORKTREE_FETCH_TIMEOUT_S = 5
+WORKTREE_INCLUDE = ".worktreeinclude"
+
 # Files under protected paths that Claude Code itself creates and deletes while a session runs (its scheduler's lock).
 # They are never part of a protected-files snapshot, whatever [protect].snapshot_exclude says: one of them appearing
 # during a run failed `docs_unchanged` for work that had touched nothing protected.

@@ -94,6 +94,7 @@ claudeai_connectors = false           # claude.ai connectors (Drive, PubMed ...)
 
 [limits]
 max_parallel_writers = 3              # D-131: unrelated ready tasks run together, up to this many writers (2 if a bursty Pro window)
+writers_over_warn = 1                 # with worktrees: writers at once while 5-hour usage is at or above budget.five_hour_warn
 max_parallel_readers = 2              # Pro: avoid bursts that drain the 5-hour window
 worker_max_turns = 60
 run_stale_after_s = 7200              # an unfinished run older than this no longer holds a concurrency slot
@@ -138,6 +139,23 @@ commit_on_accept = true               # decide_task(accept) commits the task's o
 exclude = ["**/CLAUDE.md", "**/AGENTS.md"]  # never in such a commit, like the protected paths
 timeout_s = 120                       # git and its commit hooks
 list_max = 10                         # changed files outside the card named in the answer
+plan_branch = true                    # D-143: work on plan/<plan id>; the owner merges it into the base branch
+final_checks = []                     # run on the plan branch when the plan is finished; must match [checks].allowlist;
+                                      # empty = every different check of the plan's done cards, once
+max_merge_fixes = 1                   # D-145: merge fixes per task before the owner is asked
+
+[worktree]                            # D-144: each writer works in its own git worktree; needs git.plan_branch = true
+enabled = true                        # false = writers share the project folder (D-131)
+dir = ".harness/wt"                   # inside the project, never under a protected path
+link = ["node_modules"]               # folders linked next to each tracked package.json; never committed
+copy = []                             # ignored files a task needs, e.g. [".env.local"]; never committed
+setup = []                            # commands run once in a new worktree, e.g. ["npm ci"] instead of a link
+setup_timeout_s = 600                 # must stay below the bind-worktree hook timeout (660 s)
+tidy_timeout_s = 5                    # removing old worktrees at an orchestrator start stops after this long (its hook has 10 s);
+                                      # get_ready_batch removes the rest
+exclusive_files = ["**/package.json", "**/package-lock.json", "**/pnpm-lock.yaml", "**/yarn.lock",
+                   "**/pyproject.toml", "**/uv.lock", "**/requirements*.txt"]   # such a task runs alone, in the project folder
+parallel_checks = true                # false: one set of checks at a time, for tests that share a port or a database
 
 [summary]                             # D-128, D-138: owner-facing card summaries on the dashboard (ARCHITECTURE §10.7)
 enabled = true

@@ -59,12 +59,47 @@ def _merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def linked_worktree(start: str | os.PathLike[str]) -> tuple[Path, Path] | None:
+    """(top of the linked git worktree that holds `start`, top of the main checkout), None outside such a worktree.
+
+    This is what `git rev-parse --git-common-dir` answers, read from the files git keeps for it: every hook call asks,
+    and starting git each time would cost more than the rest of the hook."""
+    here = Path(start).resolve()
+    for d in (here, *here.parents):
+        dot = d / ".git"
+        if dot.is_dir():
+            return None
+        if not dot.is_file():
+            continue
+        try:
+            text = dot.read_text(encoding="utf-8").strip()
+            if not text.startswith("gitdir:"):
+                return None
+            gitdir = (d / text.removeprefix("gitdir:").strip()).resolve()
+            common = (gitdir / (gitdir / "commondir").read_text(encoding="utf-8").strip()).resolve()
+        except OSError:  # a submodule also has a `.git` file, but no `commondir`
+            return None
+        return (d, common.parent) if common.name == ".git" else None  # a bare repository has no main checkout
+    return None
+
+
 def find_root(start: str | os.PathLike[str] | None = None) -> Path:
-    """Project root: HARNESS_PROJECT env, else the nearest ancestor holding harness.toml, else .git, else start."""
+    """The project folder: HARNESS_PROJECT env, else the nearest ancestor holding harness.toml, else .git, else start.
+    Inside a git worktree it is the folder of the main checkout, never the worktree with its own copy of harness.toml
+    (D-144): the database, the config and the docs are there."""
     env = os.environ.get("HARNESS_PROJECT")
     if env:
         return Path(env).resolve()
     here = Path(start or os.getcwd()).resolve()
+    linked = linked_worktree(here)
+    if linked:
+        top, main = linked
+        for d in (here, *here.parents):
+            project = main / d.relative_to(top)
+            if (project / CONFIG_NAME).is_file():
+                return project
+            if d == top:
+                break
     for d in (here, *here.parents):
         if (d / CONFIG_NAME).is_file():
             return d
@@ -72,6 +107,18 @@ def find_root(start: str | os.PathLike[str] | None = None) -> Path:
         if (d / ".git").exists():
             return d
     return here
+
+
+def work_folder(start: str | os.PathLike[str], root: Path) -> Path:
+    """Where the files around `start` belong: the matching folder of its git worktree, else the project folder."""
+    linked = linked_worktree(start)
+    if linked is None:
+        return root
+    top, main = linked
+    try:
+        return top / root.resolve().relative_to(main)
+    except ValueError:  # the worktree of another repository
+        return root
 
 
 def load(root: Path) -> Config:
@@ -120,6 +167,9 @@ def validate(cfg: Config) -> list[str]:
     c = cfg.get("checks", {})
     if c.get("total_timeout_s", 0) >= 900:
         p.append("checks.total_timeout_s must stay below the subagent-stop hook timeout (900 s)")
+    setup_s = cfg.get("worktree", {}).get("setup_timeout_s")
+    if _is_int(setup_s) and setup_s >= compat.BIND_HOOK_TIMEOUT_S:
+        p.append(f"worktree.setup_timeout_s must stay below the bind-worktree hook timeout ({compat.BIND_HOOK_TIMEOUT_S} s)")
     b = cfg.get("budget", {})
     if b.get("mode") not in ("subscription", "tokens"):
         p.append("budget.mode must be 'subscription' or 'tokens'")
@@ -136,6 +186,10 @@ def validate(cfg: Config) -> list[str]:
         ("plan.advice_max_items", cfg.get("plan", {}).get("advice_max_items"), 1),
         ("git.timeout_s", cfg.get("git", {}).get("timeout_s"), 1),
         ("git.list_max", cfg.get("git", {}).get("list_max"), 0),
+        ("git.max_merge_fixes", cfg.get("git", {}).get("max_merge_fixes"), 0),
+        ("worktree.setup_timeout_s", cfg.get("worktree", {}).get("setup_timeout_s"), 1),
+        ("worktree.tidy_timeout_s", cfg.get("worktree", {}).get("tidy_timeout_s"), 0),
+        ("limits.writers_over_warn", cfg.get("limits", {}).get("writers_over_warn"), 1),
         ("jev.retries", cfg.get("jev", {}).get("retries"), 0),
         ("jev.min_text_chars", cfg.get("jev", {}).get("min_text_chars"), 1),
         ("recording.db_busy_timeout_ms", cfg.get("recording", {}).get("db_busy_timeout_ms"), 1),
@@ -186,6 +240,9 @@ def validate(cfg: Config) -> list[str]:
         p.append("dispatch.inject_context must be true or false")
     for key, on in (("session.claudeai_connectors", cfg.get("session", {}).get("claudeai_connectors")),
                     ("git.commit_on_accept", cfg.get("git", {}).get("commit_on_accept")),
+                    ("git.plan_branch", cfg.get("git", {}).get("plan_branch")),
+                    ("worktree.enabled", cfg.get("worktree", {}).get("enabled")),
+                    ("worktree.parallel_checks", cfg.get("worktree", {}).get("parallel_checks")),
                     ("channel.enabled", cfg.get("channel", {}).get("enabled")),
                     ("channel.ask_owner_tool", cfg.get("channel", {}).get("ask_owner_tool")),
                     ("terminal.enabled", cfg.get("terminal", {}).get("enabled"))):
@@ -199,8 +256,49 @@ def validate(cfg: Config) -> list[str]:
         p.append("terminal.start_command must be a non-empty string")
     if cfg.get("dashboard", {}).get("browser") not in BROWSERS:
         p.append(f"dashboard.browser must be one of {', '.join(BROWSERS)}")
+    p += _validate_worktree(cfg)
     p += _validate_summary(cfg.get("summary", {}))
     return p
+
+
+def _validate_worktree(cfg: Config) -> list[str]:
+    """[worktree], and [git].final_checks (D-143, D-144)."""
+    from . import checks
+    from . import platform as plat
+
+    p: list[str] = []
+    g, w = cfg.get("git", {}), cfg.get("worktree", {})
+    for key, value in (("git.final_checks", g.get("final_checks")), ("worktree.link", w.get("link")),
+                       ("worktree.copy", w.get("copy")), ("worktree.setup", w.get("setup")),
+                       ("worktree.exclusive_files", w.get("exclusive_files"))):
+        if not isinstance(value, list) or not all(isinstance(x, str) and x.strip() for x in value):
+            p.append(f"{key} must be a list of non-empty strings")
+    if p:
+        return p
+    for cmd in g["final_checks"]:
+        why = checks.check_problem(cmd, cfg["checks"]["allowlist"])
+        if why:
+            p.append(f"git.final_checks: {cmd!r} {why}")
+    for key in ("link", "copy"):
+        for x in w[key]:
+            if not inside(x):
+                p.append(f"worktree.{key}: {x!r} must be a path inside the project")
+    where = w.get("dir")
+    if not isinstance(where, str) or not inside(where):
+        p.append("worktree.dir must be a folder inside the project")
+    elif plat.matches_any(f"{plat.to_posix_rel(where)}/x", cfg["protect"]["paths"]):
+        p.append(f"worktree.dir {where!r} lies under a protected path: every change in a worktree would count as a violation")
+    if w.get("enabled") is True:
+        for key in ("plan_branch", "commit_on_accept"):
+            if g.get(key) is not True:
+                p.append(f"worktree.enabled = true needs git.{key} = true: a task reaches the project as a commit on "
+                         "the plan branch. Set worktree.enabled = false to work without worktrees")
+    return p
+
+
+def inside(path: str) -> bool:
+    parts = [x for x in path.replace("\\", "/").split("/") if x not in ("", ".")]
+    return bool(parts) and ".." not in parts and not Path(path).is_absolute() and not path.startswith(("/", "\\"))
 
 
 def is_loopback_url(url: Any) -> bool:
