@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import batch, brief, checks, db, gitops, landing, owner, planbranch, resume, status, worktree
+from . import batch, brief, checks, db, finish, gitops, landing, owner, planbranch, resume, status, worktree
 from . import plan as planmod
 from .router import fallback, policy
 from .router.jev_client import JevClient, JevError, build_state
@@ -467,10 +467,11 @@ def dispatch_batch(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], je
             worktree.tidy(conn, root, cfg)
         except (gitops.GitError, OSError) as e:
             db.add_alert(conn, "warn", "worktree_kept", f"old task worktrees were not removed: {e}")
-        if planmod.plan_open(conn, pid):
-            not_started = planbranch.start(conn, root, cfg, pid)
-            if not_started:
-                return not_started
+        if not planmod.tasks_open(conn, pid):
+            return _finished(conn, root, cfg, pid)
+        not_started = planbranch.start(conn, root, cfg, pid)
+        if not_started:
+            return not_started
         b = status.budget(conn, cfg, pid)
         if b["stop"]:  # the guard would deny every dispatch: do not route, say why
             return {"dispatch": [], "usage_stop": b["stop"]}
@@ -510,9 +511,16 @@ def dispatch_batch(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], je
             out["dispatch"].append({"task_id": task_id, "review_required": needs_review, "agent": d})
         if b["warnings"]:
             out["usage_warnings"] = b["warnings"]
-        if not planmod.plan_open(conn, pid):
-            out["plan_finished"] = True
         return out
+
+
+def _finished(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], pid: str) -> dict[str, Any]:
+    """Nothing is left to dispatch: the final checks run on the plan branch (D-143). They need no usage, so a usage stop
+    does not hold them back."""
+    out: dict[str, Any] = {"dispatch": [], "held": [], "running": [], "plan_finished": True}
+    if planbranch.open_row(conn, pid):
+        out["final_checks"] = finish.run_checks(conn, root, cfg, pid)
+    return out
 
 
 def _merge_fix(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], pid: str, t: dict[str, Any]) -> dict[str, Any]:

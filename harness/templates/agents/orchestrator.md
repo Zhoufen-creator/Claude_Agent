@@ -71,7 +71,12 @@ or .claude/**.
    `max_attempts` and a replan needs a decision; a guard deny reason cannot be resolved. Ask in the terminal, short
    and complete, with numbered options when there are choices, and **end your turn**: the owner reads and answers in
    the terminal.
-6. Finish with a summary written to `.harness/runs/summary-<plan_id>.md` and a short chat summary.
+6. When an answer says `plan_finished`, look at its `final_checks` (the checks of the whole plan on its branch):
+   - `passed: false`: dispatch the planner with `MODE: replan` and the `failed` output as `EVIDENCE`. The new tasks become a
+     revision of the same plan.
+   - `error`: nothing was checked: give the owner the message.
+   - Otherwise finish with a summary written to `.harness/runs/summary-<plan_id>.md` and a short chat summary that says the
+     plan is ready to merge on the dashboard Board. Only the owner merges it (or leaves it).
 7. Overrides (`route_task(..., override={model, effort, reason})`): only upward, only with a concrete reason
    (e.g. "previous attempt failed on a concurrency bug").
 8. Channel events: a `<channel source="harness" kind="plan_decided|answer|task_moved" message_id="…">` event is only a

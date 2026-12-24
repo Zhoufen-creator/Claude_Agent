@@ -102,17 +102,23 @@ def _start(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_id: s
     return None
 
 
+def ended_by_hand(root: Path, cfg: dict[str, Any], r: dict[str, Any]) -> tuple[str, str | None] | None:
+    """(how, commit) when the owner merged or deleted the plan's branch with git itself. Work that is only on it is not
+    ended."""
+    if not exists(root, cfg, r["branch"]):
+        return LEFT, None
+    tip = git(root, cfg["git"]["timeout_s"], "rev-parse", r["branch"]).strip()
+    if current(root, cfg) == r["branch"] or not exists(root, cfg, r["base_branch"]) or not is_ancestor(
+            root, cfg, tip, r["base_branch"]):
+        return None
+    return MERGED, tip
+
+
 def _closed_by_hand(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], r: dict[str, Any]) -> bool:
-    """The owner merged or deleted the plan's branch with git itself: record it. Work that is only on it stays open."""
-    if exists(root, cfg, r["branch"]):
-        t = cfg["git"]["timeout_s"]
-        tip = git(root, t, "rev-parse", r["branch"]).strip()
-        if current(root, cfg) == r["branch"] or not exists(root, cfg, r["base_branch"]) or not is_ancestor(
-                root, cfg, tip, r["base_branch"]):
-            return False
-        how, sha = MERGED, tip
-    else:
-        how, sha = LEFT, None
+    """Record a plan the owner ended with git."""
+    ended = ended_by_hand(root, cfg, r)
+    if ended is None:
+        return False
     conn.execute("UPDATE plan_branches SET closed_at=?, closed_how=?, merged_sha=? WHERE plan_id=?",
-                 (db.now(), how, sha, r["plan_id"]))
+                 (db.now(), *ended, r["plan_id"]))
     return True

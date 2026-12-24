@@ -77,7 +77,7 @@ def cmd_plan_show(args: argparse.Namespace) -> int:
 def _confirm(plan_id: str, verb: str) -> bool:
     if not _interactive():
         print(f"refused: `harness plan {verb}` needs an interactive terminal (the owner types the confirmation). "
-              "Agents cannot approve or reject plans.", file=sys.stderr)
+              "Agents cannot decide about plans.", file=sys.stderr)
         return False
     typed = input(f"Type the plan id ({plan_id}) to {verb}: ").strip()
     if typed != plan_id:
@@ -120,6 +120,32 @@ def cmd_plan_reject(args: argparse.Namespace) -> int:
     print(f"rejected {out['plan_id']} revision {out['revision']}: {out['reason']}")
     print(f"the orchestrator is told through owner message {out['message_id']} (D-127)")
     return 0
+
+
+def cmd_plan_merge(args: argparse.Namespace) -> int:
+    return _end_plan(args, "merge")
+
+
+def cmd_plan_leave(args: argparse.Namespace) -> int:
+    return _end_plan(args, "leave")
+
+
+def _end_plan(args: argparse.Namespace, verb: str) -> int:
+    """Owner only: merge a finished plan into its base branch, or go back to the base branch without merging."""
+    from . import db, finish
+
+    if not _confirm(args.plan_id, verb):
+        return 2
+    root = _root(args)
+    cfg = config.load(root)
+    conn = db.connect(root, cfg)
+    try:
+        ok, msg = (finish.merge(conn, root, cfg, args.plan_id, progress=print) if verb == "merge"
+                   else finish.leave(conn, root, cfg, args.plan_id))
+    finally:
+        conn.close()
+    print(msg if ok else f"error: {msg}", file=sys.stdout if ok else sys.stderr)
+    return 0 if ok else 1
 
 
 def cmd_usage_allow(args: argparse.Namespace) -> int:
@@ -174,6 +200,8 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(f"Plan {p['plan_id']} r{p['revision']} ({p['status']}) — {p['goal']}")
         print(f"Progress: {s['counts'].get('done', 0)}/{total} done · " +
               ", ".join(f"{k} {v}" for k, v in sorted(s["counts"].items())))
+        if s["finished_plan"]:
+            print(s["finished_plan"])
         for t in s["tasks"]:
             d = t["last_decision"] or {}
             print(f"  {t['id']} {t['status']:<17} a{t['attempt']} {t['agent']:<11} "
@@ -549,7 +577,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_status)
 
-    pl = sub.add_parser("plan", help="show, approve or reject plans (owner only)")
+    pl = sub.add_parser("plan", help="show, approve, reject, merge or leave plans (owner only)")
     psub = pl.add_subparsers(dest="plan_cmd", required=True)
     ps = psub.add_parser("show")
     ps.add_argument("plan_id", nargs="?")
@@ -562,6 +590,13 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("plan_id")
     pr.add_argument("--reason", required=True)
     pr.set_defaults(fn=cmd_plan_reject)
+
+    pm = psub.add_parser("merge", help="merge a finished plan into its base branch (nothing is pushed)")
+    pm.add_argument("plan_id")
+    pm.set_defaults(fn=cmd_plan_merge)
+    pl_ = psub.add_parser("leave", help="go back to the base branch without merging; the plan branch stays")
+    pl_.add_argument("plan_id")
+    pl_.set_defaults(fn=cmd_plan_leave)
 
     us = sub.add_parser("usage", help="usage limits (owner only)")
     usub = us.add_subparsers(dest="usage_cmd", required=True)

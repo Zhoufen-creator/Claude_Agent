@@ -78,7 +78,8 @@ def build_server(root: Path, channel_on: bool = False, ask_owner_tool: bool = Fa
     def get_ready_batch() -> str:
         """Tasks that may start now, already routed: call Agent once per entry of `dispatch`, all in one message, with
         exactly the values under `agent` (merge_fix: true repairs a failed merge). Also `held` tasks with the reason (related to a running or chosen task, or
-        no free slot), `running`, and `needs_refinement` with a hint. decide_task returns the same as `next_batch`."""
+        no free slot), `running`, and `needs_refinement` with a hint. decide_task returns the same as `next_batch`.
+        plan_finished: every task is done; final_checks = the result on the plan's branch (can take minutes)."""
         return _run(lambda conn, cfg: service.dispatch_batch(conn, root, cfg))
 
     @server.tool()

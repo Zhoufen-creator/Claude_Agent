@@ -85,6 +85,8 @@ def plan_in_progress(conn: sqlite3.Connection) -> str | None:
     rev = planmod.latest_revision(conn, pid)
     if planmod.plan_open(conn, pid) or (rev is not None and rev["status"] == planmod.PROPOSED):
         return pid
+    if db.one(conn, "SELECT 1 AS x FROM plan_branches WHERE plan_id=? AND closed_at IS NULL AND final_passed IS NULL", (pid,)):
+        return pid  # the session closed between the last task and the final checks
     return None
 
 

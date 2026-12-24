@@ -27,11 +27,13 @@ def run(root: Path, timeout_s: float, *args: str, stdin: bytes = b"", conf: dict
         ) -> tuple[int, str, str]:
     """(exit code, stdout, stderr) of one git command. Raises GitError only when git could not run or did not end."""
     env = {k: v for k, v in os.environ.items() if k not in _REPO_ENV}
-    env.update(GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true")
+    # no optional locks: a `status` for the dashboard must never get in the way of the owner's own git command
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", GIT_OPTIONAL_LOCKS="0")
     if args[0] != "check-ignore":  # it takes file names only, and fails when told so
         env["GIT_LITERAL_PATHSPECS"] = "1"  # `src/[id].tsx` is a file name here, not a pattern
     try:
-        p = subprocess.run(["git", *(x for k, v in (conf or {}).items() for x in ("-c", f"{k}={v}")), *args], cwd=root, input=stdin, capture_output=True, timeout=timeout_s, env=env)
+        p = subprocess.run(["git", *(x for k, v in (conf or {}).items() for x in ("-c", f"{k}={v}")), *args], cwd=root,
+                           input=stdin, capture_output=True, timeout=timeout_s, env=env)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise GitError(f"git {args[0]}: {e}") from e
     return p.returncode, p.stdout.decode("utf-8", errors="replace"), p.stderr.decode("utf-8", errors="replace")

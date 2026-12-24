@@ -230,7 +230,14 @@ def get_revision(conn: sqlite3.Connection, plan_id: str, revision: int | None = 
 
 
 def plan_open(conn: sqlite3.Connection, plan_id: str) -> bool:
-    """A plan stays open (new submissions become revisions) until every task is done or abandoned."""
+    """A plan stays open (new submissions become revisions) until every task is done or abandoned and, on a branch of its
+    own, the final checks did not fail (D-143)."""
+    return tasks_open(conn, plan_id) or db.one(conn, "SELECT 1 AS x FROM plan_branches WHERE plan_id=? AND final_passed=0"
+                                                     " AND closed_at IS NULL", (plan_id,)) is not None
+
+
+def tasks_open(conn: sqlite3.Connection, plan_id: str) -> bool:
+    """Something of the plan is still to be done or decided."""
     rev = latest_revision(conn, plan_id)
     if rev is None:
         return False
@@ -370,8 +377,8 @@ def submit(conn: sqlite3.Connection, root: Path, cfg: dict[str, Any], plan_obj: 
     if new_plan and current and plan_open(conn, current):
         # one active plan (D-118): a second plan would split budget share, statuses and approvals
         return {"error": {"code": "plan_open",
-                          "message": f"plan {current} still has open tasks; new_plan=true is refused",
-                          "details": [_problem("new_plan", f"{current} has open tasks",
+                          "message": f"plan {current} still has open tasks or failed final checks; new_plan=true is refused",
+                          "details": [_problem("new_plan", f"{current} is not finished",
                                                "submit without new_plan to revise it, or abandon the open tasks "
                                                "with decide_task first")]}}
     plan_id = None if new_plan else current

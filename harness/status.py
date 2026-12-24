@@ -291,6 +291,8 @@ def running_runs(conn: sqlite3.Connection, cfg: dict[str, Any]) -> list[dict[str
 
 
 def get_status(conn: sqlite3.Connection, cfg: dict[str, Any], verbose: bool = False) -> dict[str, Any]:
+    from . import finish  # it imports this module
+
     pid = planmod.current_plan_id(conn)
     if not pid:
         return {"plan": None, "message": "no plan yet: dispatch the planner (ROLE: plan) to create one",
@@ -325,6 +327,7 @@ def get_status(conn: sqlite3.Connection, cfg: dict[str, Any], verbose: bool = Fa
     return {
         "plan": {"plan_id": pid, "revision": rev["revision"], "goal": rev["goal"], "status": rev["status"],
                  "reject_reason": rev["reject_reason"]},
+        "finished_plan": finish.line(conn),  # what the end of a finished plan waits for, None when nothing does
         "approved_revision": appr["revision"] if appr else None,
         "proposed_tasks": proposed_tasks,
         "budget": budget(conn, cfg, pid),
@@ -404,6 +407,8 @@ def digest(conn: sqlite3.Connection, cfg: dict[str, Any], header: bool = True) -
         lines.append("Counts: " + ", ".join(f"{k} {v}" for k, v in sorted(s["counts"].items())))
         lines.append("Ready: " + (", ".join(s["ready"]) or "none"))
         lines.append("Running: " + (", ".join(f"{r['task_id'] or r['agent_type']} ({r['role']})" for r in s["running"]) or "none"))
+        if s["finished_plan"]:
+            lines.append(s["finished_plan"])
     b = s["budget"]
     lines.append(f"Budget: 5h {b['five_hour_pct']}% · weekly {b['weekly_pct']}% · plan share {b['plan_weekly_share']}"
                  + (f" · STOP: {b['stop']}" if b["stop"] else "")
