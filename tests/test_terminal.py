@@ -363,6 +363,51 @@ def test_board_button_lifts_the_limit_and_tells_the_orchestrator(project: Path, 
     assert m["kind"] == "answer" and "continue" in m["body"]
 
 
+@pytest.mark.parametrize("steps", range(8))
+def test_a_socket_cancelled_while_it_closes_ends_cleanly(cfg, steps: int) -> None:  # type: ignore[no-untyped-def]
+    """The page leaves and the server task is cancelled `steps` turns of the event loop later (a server going down)."""
+    import asyncio
+
+    import anyio
+
+    class Pty:
+        def exit_code(self) -> int:
+            return 0
+
+    shell = terminal.Terminal(Pty(), 1000)  # type: ignore[arg-type]
+    shells = terminal.Terminals()
+    shells.get = lambda pid: shell  # type: ignore[method-assign,assignment]
+
+    async def scenario() -> bool:
+        left = asyncio.Event()
+
+        class Page:
+            async def receive_json(self) -> dict[str, str]:
+                await left.wait()
+                raise WebSocketDisconnect(1000)
+
+            async def send_json(self, msg: dict[str, str]) -> None:
+                pass
+
+        async def stop(scope: anyio.CancelScope) -> None:
+            while not shell._clients:
+                await asyncio.sleep(0)
+            left.set()
+            for _ in range(steps):
+                await asyncio.sleep(0)
+            scope.cancel()
+
+        with anyio.CancelScope() as scope:
+            stopper = asyncio.create_task(stop(scope))
+            await terminal.serve(Page(), shells, 1, Path("."), cfg, lambda used: True)  # type: ignore[arg-type]
+            await anyio.sleep_forever()
+        await stopper
+        return scope.cancelled_caught
+
+    assert asyncio.run(scenario())  # CancelledError must not get out of the scope
+    assert not shell._clients  # the page is no longer attached to the shell
+
+
 # ---------------------------------------------------------------- real PowerShell
 
 

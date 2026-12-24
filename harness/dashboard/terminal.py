@@ -302,9 +302,13 @@ async def serve(ws: WebSocket, terminals: Terminals, pid: int, root: Path, cfg: 
     finally:
         for t in tasks:
             t.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        if watching is not None:
+        if watching is not None:  # before the wait, which a cancelled server task does not get past
             watching.detach(client)
+        # not `gather`: cancelled here, it raises a new CancelledError without the message anyio knows its own by
+        await asyncio.wait(tasks)
+        for t in tasks:
+            if not t.cancelled():
+                t.exception()  # read it, or asyncio logs it as never retrieved
     if code is not None:
         try:
             await ws.close(code)
