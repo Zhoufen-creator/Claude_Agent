@@ -24,7 +24,7 @@ def test_parse_header(prompt: str, expected: tuple[str | None, str | None]) -> N
 
 
 def test_header_format_round_trips() -> None:
-    filled = HEADER_FORMAT.replace("T-xxx", "T-123").replace("work|review", "review").replace(" n", " 2")
+    filled = HEADER_FORMAT.replace("T-xxx", "T-123").replace("work|review|merge", "review").replace(" n", " 2")
     assert parse_header(filled) == ("T-123", "review")
 
 
